@@ -3,7 +3,38 @@ const https = require('https');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
+
+function sendJsonResponse(req, res, payload, statusCode = 200) {
+  const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  if (jsonBuf.length > 1024 && acceptEncoding.includes('gzip')) {
+    zlib.gzip(jsonBuf, (err, compressed) => {
+      if (err || !compressed) {
+        res.writeHead(statusCode, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': jsonBuf.length
+        });
+        res.end(jsonBuf);
+        return;
+      }
+      res.writeHead(statusCode, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Encoding': 'gzip',
+        'Vary': 'Accept-Encoding',
+        'Content-Length': compressed.length
+      });
+      res.end(compressed);
+    });
+    return;
+  }
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': jsonBuf.length
+  });
+  res.end(jsonBuf);
+}
 
 // Global xatoliklarni ushlab qolish (server to'xtab qolmasligi uchun)
 process.on('uncaughtException', (err) => {
@@ -129,7 +160,7 @@ const CONFIG = {
   BRIDGE_PORT: 5001,
   DEVICE_USER: 'admin',
   DEVICE_PASS: 'Islam4343',
-  POLL_INTERVAL_MS: 5000
+  POLL_INTERVAL_MS: 2500
 };
 
 // 6 ta Turniket Kamera qurilmalari (Yagona va standart tartib: Turniket 1..6, 1-3 Kirish, 4-6 Chiqish)
@@ -1100,7 +1131,7 @@ async function logScanToSupabase(scan) {
         camera_ip: scan.cameraIp || '',
         direction: scan.direction || 'in',
         time_formatted: scan.timeFormatted || '',
-        created_at: new Date().toISOString()
+        created_at: scan.timestamp || new Date().toISOString()
       })
     });
     checkSupabaseRes(res);
@@ -1804,39 +1835,21 @@ function isValidJpeg(buf) {
   return Buffer.isBuffer(buf) && buf.length > 2000 && buf[0] === 0xff && buf[1] === 0xd8;
 }
 
+const inFlightFrameUpdates = new Set();
+
 async function updateCameraFrame(cam) {
+  if (!cam || !cam.ip || inFlightFrameUpdates.has(cam.ip)) return;
+  inFlightFrameUpdates.add(cam.ip);
   try {
-    // 1-ustuvorlik: Asosiy tiniq video kanali (101 - Main Stream)
+    // 1-ustuvorlik: Yengil Substream (102) — 5x kichik rasm, past internetda ham tez ochiladi va turniket CPU sini qotirmaydi!
     let snapRes = await digestRequest({
-      host: cam.ip,
-      port: 80,
-      path: '/ISAPI/Streaming/channels/101/picture',
-      method: 'GET',
-      username: CONFIG.DEVICE_USER,
-      password: CONFIG.DEVICE_PASS,
-      timeout: 4500,
-      isBinary: true
-    });
-
-    if (snapRes.status === 200 && isValidJpeg(snapRes.body)) {
-      cameraFrames.set(cam.ip, { buffer: snapRes.body, timestamp: Date.now() });
-      cam.online = true;
-      cam.lastSeenAt = Date.now();
-      cam.failCount = 0;
-      savePlaybackArchiveFrame(cam.ip, snapRes.body);
-      syncLatestFramesToSupabase().catch(() => {});
-      return;
-    }
-
-    // 2-ustuvorlik: Agar 101 bo'lmasa, 102-kanalni tekshirib ko'ramiz
-    snapRes = await digestRequest({
       host: cam.ip,
       port: 80,
       path: '/ISAPI/Streaming/channels/102/picture',
       method: 'GET',
       username: CONFIG.DEVICE_USER,
       password: CONFIG.DEVICE_PASS,
-      timeout: 4500,
+      timeout: 8000,
       isBinary: true
     });
 
@@ -1846,22 +1859,42 @@ async function updateCameraFrame(cam) {
       cam.lastSeenAt = Date.now();
       cam.failCount = 0;
       savePlaybackArchiveFrame(cam.ip, snapRes.body);
-      syncLatestFramesToSupabase().catch(() => {});
       return;
     }
 
-    // Qisqa Wi-Fi uzilishida darhol oflayn qilib yubormaslik (25 soniya / 5 marta ketma-ket xatoda oflayn)
+    // 2-ustuvorlik: Agar 102 bo'lmasa, 101-kanal (Main Stream) ni tekshiramiz
+    snapRes = await digestRequest({
+      host: cam.ip,
+      port: 80,
+      path: '/ISAPI/Streaming/channels/101/picture',
+      method: 'GET',
+      username: CONFIG.DEVICE_USER,
+      password: CONFIG.DEVICE_PASS,
+      timeout: 8000,
+      isBinary: true
+    });
+
+    if (snapRes.status === 200 && isValidJpeg(snapRes.body)) {
+      cameraFrames.set(cam.ip, { buffer: snapRes.body, timestamp: Date.now() });
+      cam.online = true;
+      cam.lastSeenAt = Date.now();
+      cam.failCount = 0;
+      savePlaybackArchiveFrame(cam.ip, snapRes.body);
+      return;
+    }
+
+    // Past Wi-Fi da darhol oflayn qilib yubormaslik (90 soniya / 10 marta ketma-ket xatoda oflayn; oxirgi kadr saqlanib qoladi)
     cam.failCount = (cam.failCount || 0) + 1;
-    if (cam.failCount >= 5 && (Date.now() - (cam.lastSeenAt || 0) > 25000)) {
+    if (cam.failCount >= 10 && (Date.now() - (cam.lastSeenAt || 0) > 90000)) {
       cam.online = false;
-      cameraFrames.delete(cam.ip);
     }
   } catch (err) {
     cam.failCount = (cam.failCount || 0) + 1;
-    if (cam.failCount >= 5 && (Date.now() - (cam.lastSeenAt || 0) > 25000)) {
+    if (cam.failCount >= 10 && (Date.now() - (cam.lastSeenAt || 0) > 90000)) {
       cam.online = false;
-      cameraFrames.delete(cam.ip);
     }
+  } finally {
+    inFlightFrameUpdates.delete(cam.ip);
   }
 }
 
@@ -1885,14 +1918,18 @@ function startCameraWorker(cam) {
     try { await updateCameraFrame(cam); } catch (e) {}
     while (activeCameraWorkers.has(cam.ip)) {
       const lastViewed = lastSnapshotViewers.get(cam.ip) || 0;
-      const hasActiveViewer = (Date.now() - lastViewed) < 15000;
+      const hasActiveViewer = (Date.now() - lastViewed) < 25000;
       if (hasActiveViewer) {
         try {
           await updateCameraFrame(cam);
         } catch (e) {}
-        await new Promise(r => setTimeout(r, 4000));
+        await new Promise(r => setTimeout(r, 3000));
       } else {
-        // Tomoshabin yo'q paytda turniketga umuman snapshot so'rovi yubormaymiz (100% CPU Face-ID tanishga qoladi!)
+        // Tomoshabin yo'q paytda ham har 45 soniyada 1 ta yengil substream kadr olib keshni issiq saqlaymiz
+        const cached = cameraFrames.get(cam.ip);
+        if (!cached || (Date.now() - (cached.timestamp || 0) > 45000)) {
+          try { await updateCameraFrame(cam); } catch (e) {}
+        }
         await new Promise(r => setTimeout(r, 5000));
       }
     }
@@ -1910,11 +1947,10 @@ function stopCameraWorker(ip) {
 CAMERAS.forEach(cam => startCameraWorker(cam));
 
 let pollCycleCount = 0;
+const pollingCameras = new Set();
 
-// 6 ta qurilmani tekshirish va voqealarni olish
+// 6 ta qurilmani tekshirish va voqealarni olish (har bir kamera mustaqil, 1 ta kamera qotsa qolganlarini to'xtatmaydi!)
 async function pollAllCameras() {
-  if (isPolling) return;
-  isPolling = true;
   pollCycleCount++;
 
   const d = new Date();
@@ -1928,10 +1964,12 @@ async function pollAllCameras() {
     return true;
   });
 
-  // minor=104 faqat har 3-siklda (15s) tekshiriladi — turniket CPU yukini 2 baravar kamaytiradi
-  const minorsToPoll = (pollCycleCount === 1 || pollCycleCount % 3 === 0) ? [75, 104] : [75];
+  // minor=104 har 2-siklda (5s) tekshiriladi — kechikishni 3 baravar kamaytiradi
+  const minorsToPoll = (pollCycleCount === 1 || pollCycleCount % 2 === 0) ? [75, 104] : [75];
 
   await Promise.allSettled(uniqueCams.map(async (cam) => {
+    if (pollingCameras.has(cam.ip)) return;
+    pollingCameras.add(cam.ip);
     let anyMinorOk = false;
     try {
       // 1. Ikkala Face-ID tanish kodini ham olish: 75 (asosiy o'tish) va 104 (qayta/ikkinchi tanish)
@@ -1943,8 +1981,8 @@ async function pollAllCameras() {
             maxResults: 1,
             major: 5,
             minor: minorCode,
-            startTime: `${todayStr}T00:00:00`,
-            endTime: `${todayStr}T23:59:59`
+            startTime: `${todayStr}T00:00:00+05:00`,
+            endTime: `${todayStr}T23:59:59+05:00`
           }
         });
 
@@ -1990,8 +2028,8 @@ async function pollAllCameras() {
                   maxResults: countToFetch,
                   major: 5,
                   minor: minorCode,
-                  startTime: `${todayStr}T00:00:00`,
-                  endTime: `${todayStr}T23:59:59`
+                  startTime: `${todayStr}T00:00:00+05:00`,
+                  endTime: `${todayStr}T23:59:59+05:00`
                 }
               });
 
@@ -2036,19 +2074,19 @@ async function pollAllCameras() {
       }
       if (!anyMinorOk) {
         cam.failCount = (cam.failCount || 0) + 1;
-        if (cam.failCount >= 5 && (Date.now() - (cam.lastSeenAt || 0) > 25000)) {
+        if (cam.failCount >= 10 && (Date.now() - (cam.lastSeenAt || 0) > 90000)) {
           cam.online = false;
         }
       }
     } catch (err) {
       cam.failCount = (cam.failCount || 0) + 1;
-      if (cam.failCount >= 5 && (Date.now() - (cam.lastSeenAt || 0) > 25000)) {
+      if (cam.failCount >= 10 && (Date.now() - (cam.lastSeenAt || 0) > 90000)) {
         cam.online = false;
       }
+    } finally {
+      pollingCameras.delete(cam.ip);
     }
   }));
-
-  isPolling = false;
 }
 
 function addScanEvent(rawEvent, camera, isNew = true) {
@@ -2102,22 +2140,53 @@ function addScanEvent(rawEvent, camera, isNew = true) {
 
   let timeFormatted = '';
   let eventIsoTime = '';
+  const formatTashkentParts = (dateObj) => {
+    const tMs = dateObj.getTime() + 5 * 60 * 60 * 1000;
+    const t = new Date(tMs);
+    const yyyy = t.getUTCFullYear();
+    const mm = String(t.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(t.getUTCDate()).padStart(2, '0');
+    const hh = String(t.getUTCHours()).padStart(2, '0');
+    const mi = String(t.getUTCMinutes()).padStart(2, '0');
+    const ss = String(t.getUTCSeconds()).padStart(2, '0');
+    return {
+      timePart: `${hh}:${mi}:${ss}`,
+      iso: `${yyyy}-${mm}-${dd}T${hh}:${mi}:${ss}+05:00`
+    };
+  };
+
   if (rawEvent.time) {
-    const m = String(rawEvent.time).match(/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
-    if (m) {
-      const datePart = m[1];
-      const timePart = m[2];
-      timeFormatted = timePart; // Kameraning asl o'z vaqti (masalan, 09:04:38)
-      eventIsoTime = `${datePart}T${timePart}+05:00`;
+    const rawStr = String(rawEvent.time).trim();
+    const tzMatch = rawStr.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(Z|[+-]\d{2}:?\d{2})?$/);
+    if (tzMatch) {
+      const datePart = tzMatch[1];
+      const timePart = tzMatch[2];
+      const tzPart = tzMatch[3] || '';
+      if (!tzPart || tzPart === '+05:00' || tzPart === '+0500') {
+        timeFormatted = timePart; // Kameraning Toshkent (+05:00) asl o'tish vaqti
+        eventIsoTime = `${datePart}T${timePart}+05:00`;
+      } else {
+        // Agar kamera boshqa timezone (masalan UTC yoki +08:00) yuborgan bo'lsa, Toshkent (+05:00) ga aniq o'giramiz
+        const parsed = new Date(rawStr);
+        if (!isNaN(parsed.getTime())) {
+          const p = formatTashkentParts(parsed);
+          timeFormatted = p.timePart;
+          eventIsoTime = p.iso;
+        } else {
+          timeFormatted = timePart;
+          eventIsoTime = `${datePart}T${timePart}+05:00`;
+        }
+      }
     } else {
-      const d = new Date(rawEvent.time);
-      timeFormatted = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      eventIsoTime = d.toISOString();
+      const d = new Date(rawStr);
+      const p = formatTashkentParts(isNaN(d.getTime()) ? new Date() : d);
+      timeFormatted = p.timePart;
+      eventIsoTime = p.iso;
     }
   } else {
-    const now = new Date();
-    timeFormatted = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    eventIsoTime = now.toISOString();
+    const p = formatTashkentParts(new Date());
+    timeFormatted = p.timePart;
+    eventIsoTime = p.iso;
   }
 
   const scan = {
@@ -2152,9 +2221,11 @@ function addScanEvent(rawEvent, camera, isNew = true) {
 
       // Odam ko'paygan paytda turniketdan har bir o'tishda pictureURL yuklab olish kamera protsessorini
       // va per-IP navbatni band qilib qotish keltirib chiqarardi. Shuning uchun faqat keshdagi kadrni
-      // asinxron saqlaymiz (o'quvchining profil rasmi bazada allaqachon bor).
+      // asinxron saqlaymiz (lekin agar hodisa >15s kechikib kelgan bo'lsa, noto'g'ri kadrni yozmaymiz).
+      const eventMs = Date.parse(scan.timestamp || '');
+      const isFreshEvent = !isNaN(eventMs) && Math.abs(Date.now() - eventMs) <= 15000;
       const curSnap = cameraFrames.get(camera.ip);
-      if (curSnap && isValidJpeg(curSnap.buffer)) {
+      if (isFreshEvent && curSnap && isValidJpeg(curSnap.buffer)) {
         savePlaybackArchiveFrame(camera.ip, curSnap.buffer, scan.timeFormatted, dStr);
       }
     }
@@ -2229,24 +2300,26 @@ function broadcastSSE(type, data) {
 
 // Barcha kameralar soatini va timezone (GMT+5) ni lokal kompyuter vaqtiga sinxronlash
 async function syncAllCamerasTime() {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  const hours = String(d.getHours()).padStart(2, '0');
-  const minutes = String(d.getMinutes()).padStart(2, '0');
-  const seconds = String(d.getSeconds()).padStart(2, '0');
-  const localIso = `${year}-${month}-${day}T${hours}:${minutes}:${seconds}+05:00`;
+  for (const cam of CAMERAS) {
+    try {
+      // Har bir kamera uchun joriy aniq vaqtni o'sha lahzada hisoblaymiz (ketma-ket kechikish bo'lmasligi uchun)
+      const tMs = Date.now() + 5 * 60 * 60 * 1000;
+      const t = new Date(tMs);
+      const year = t.getUTCFullYear();
+      const month = String(t.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(t.getUTCDate()).padStart(2, '0');
+      const hours = String(t.getUTCHours()).padStart(2, '0');
+      const minutes = String(t.getUTCMinutes()).padStart(2, '0');
+      const seconds = String(t.getUTCSeconds()).padStart(2, '0');
+      const localIso = `${year}-${month}-${day}T${hours}:${minutes}:${seconds}+05:00`;
 
-  const xmlBody = `<?xml version="1.0" encoding="UTF-8"?>
+      const xmlBody = `<?xml version="1.0" encoding="UTF-8"?>
 <Time version="2.0" xmlns="http://www.isapi.org/ver20/XMLSchema">
 <timeMode>manual</timeMode>
 <localTime>${localIso}</localTime>
 <timeZone>CST-5:00:00</timeZone>
 </Time>`;
 
-  for (const cam of CAMERAS) {
-    try {
       await digestRequest({
         host: cam.ip,
         port: 80,
@@ -2259,7 +2332,7 @@ async function syncAllCamerasTime() {
         contentType: 'application/xml'
       });
     } catch (e) {}
-    await new Promise(r => setTimeout(r, 600));
+    await new Promise(r => setTimeout(r, 400));
   }
 }
 
@@ -2845,9 +2918,15 @@ const server = http.createServer(async (req, res) => {
     const targetIp = pathname.replace('/api/camera/snapshot/', '').trim();
     lastSnapshotViewers.set(targetIp, Date.now());
     const cached = cameraFrames.get(targetIp);
-    const isFresh = cached && (Date.now() - (cached.timestamp || 0) < 60000);
+    const camObj = CAMERAS.find(c => c && c.ip === targetIp);
 
-    if (isFresh && isValidJpeg(cached.buffer)) {
+    // Agar kesh 3.5 soniyadan eski bo'lsa, fonda darhol yangi kadr tortishni boshlaymiz (kutib qolmasdan!)
+    if (camObj && (!cached || (Date.now() - (cached.timestamp || 0) > 3500))) {
+      updateCameraFrame(camObj).catch(() => {});
+    }
+
+    // Oxirgi haqiqiy kadr bor ekan, yoshi qancha bo'lishidan qat'i nazar darhol qaytaramiz (hech qachon ULANMAGAN bo'lib qora ekranga tushmaydi!)
+    if (cached && isValidJpeg(cached.buffer)) {
       res.writeHead(200, {
         'Content-Type': 'image/jpeg',
         'Content-Length': cached.buffer.length,
@@ -3098,11 +3177,10 @@ const server = http.createServer(async (req, res) => {
 
   // 6. So'nggi skanerlashlar
   if (pathname === '/api/device/events') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({
+    sendJsonResponse(req, res, {
       success: true,
       data: recentScans
-    }));
+    });
     return;
   }
 
@@ -3127,12 +3205,11 @@ const server = http.createServer(async (req, res) => {
 
   // 8. Barcha 737 ta foydalanuvchilar
   if (pathname === '/api/device/all-users') {
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({
+    sendJsonResponse(req, res, {
       success: true,
       total: cachedUsers.length,
       users: cachedUsers
-    }));
+    });
     return;
   }
 
@@ -3196,8 +3273,7 @@ const server = http.createServer(async (req, res) => {
     const school = (schoolDB.schools || []).find(s => s.id === targetSchoolId);
 
     if (school) {
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({
+      sendJsonResponse(req, res, {
         success: true,
         schoolId: school.id,
         schoolName: school.name,
@@ -3213,15 +3289,14 @@ const server = http.createServer(async (req, res) => {
           hourlyAttendance: school.hourlyAttendance || {},
           cameras: school.turnstiles || []
         }
-      }));
+      });
       return;
     }
 
-    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify({
+    sendJsonResponse(req, res, {
       success: true,
       data: schoolDB
-    }));
+    });
     return;
   }
 

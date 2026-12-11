@@ -93,8 +93,14 @@ const isDeadTunnel = (url) => {
 const CameraCard = ({ cam, bridgeUrl, livePlaying, onEnlarge, onPlayback, updateCameraType, recentFaceScans, index, onMoveLeft, onMoveRight, effectiveBaseUrl: passedEffectiveBaseUrl }) => {
   const isEntry = cam.type === 'in';
   const { isLocalConnected, isSchoolLocalOnline, cameraLatestFrames, students, teachers } = useSchool();
-  const isLocalHostPage = typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-  const isDirectLocal = Boolean(isLocalConnected || isLocalHostPage);
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isLocalHostPage = typeof window !== 'undefined' && !isHttpsPage && (
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname.startsWith('192.168.') ||
+    window.location.hostname.startsWith('10.')
+  );
+  const isDirectLocal = Boolean(!isHttpsPage && (isLocalConnected || isLocalHostPage));
 
   // Kadr formati tekshiruvi (xom IP yoki noto'g'ri string brauzerda ERR_NAME_NOT_RESOLVED chaqirmasligi uchun)
   const isValidFrameSrc = (src) => {
@@ -107,15 +113,24 @@ const CameraCard = ({ cam, bridgeUrl, livePlaying, onEnlarge, onPlayback, update
   const hasRealCloudFrame = Boolean(rawCloudFrame && isValidFrameSrc(rawCloudFrame));
   const cloudFrame = hasRealCloudFrame ? rawCloudFrame : null;
 
+  // HTTPS sahifada Mixed Content (http://) so'rovlarini qat'iy bloklash
+  const getSafeRemoteBase = (url) => {
+    if (!url || typeof url !== 'string') return null;
+    const clean = url.trim().replace(/\/+$/, '');
+    if (!clean.startsWith(isHttpsPage ? 'https://' : 'http')) return null;
+    if (isDeadTunnel(clean)) return null;
+    return clean;
+  };
+
   // Tarmoq ulanish turiga qarab rasm manzilini aniqlash:
-  // 1. Lokal maktab tarmog'ida bo'lsa: bridgeUrl (http://localhost:5001 yoki lokal IP)
-  // 2. Global / boshqa Wi-Fi tarmog'ida bo'lsa: passedEffectiveBaseUrl (Cloudflare tunnel)
+  // 1. Lokal maktab tarmog'ida (HTTP) bo'lsa: bridgeUrl (http://localhost:5001 yoki lokal IP)
+  // 2. Global / HTTPS (Vercel) tarmog'ida bo'lsa: faqat HTTPS Cloudflare tunnel
   const streamBaseUrl = isDirectLocal
     ? (bridgeUrl && bridgeUrl.startsWith('http') && !bridgeUrl.includes('trycloudflare.com') ? bridgeUrl : 'http://localhost:5001')
-    : (passedEffectiveBaseUrl && passedEffectiveBaseUrl.startsWith('http') && !isDeadTunnel(passedEffectiveBaseUrl) ? passedEffectiveBaseUrl : null);
+    : (getSafeRemoteBase(passedEffectiveBaseUrl) || getSafeRemoteBase(bridgeUrl));
   const effectiveBaseUrl = isDirectLocal
     ? (passedEffectiveBaseUrl && passedEffectiveBaseUrl.startsWith('http') && !passedEffectiveBaseUrl.includes('trycloudflare.com') ? passedEffectiveBaseUrl : 'http://localhost:5001')
-    : (passedEffectiveBaseUrl && passedEffectiveBaseUrl.startsWith('http') && !isDeadTunnel(passedEffectiveBaseUrl) ? passedEffectiveBaseUrl : '');
+    : (getSafeRemoteBase(passedEffectiveBaseUrl) || getSafeRemoteBase(bridgeUrl) || '');
 
   const [frameSrc, setFrameSrc] = useState(cloudFrame);
   const [isStreamingLive, setIsStreamingLive] = useState(false);
@@ -170,46 +185,66 @@ const CameraCard = ({ cam, bridgeUrl, livePlaying, onEnlarge, onPlayback, update
     if (streamBaseUrl && (isDirectLocal || isSchoolLocalOnline)) {
       let isMounted = true;
       let timer = null;
+      let hadValidFrame = Boolean(cloudFrame);
 
       const loadNext = () => {
         if (!isMounted || !streamBaseUrl) return;
         const cleanBase = streamBaseUrl.replace(/\/+$/, '');
         const nextUrl = `${cleanBase}/api/camera/snapshot/${cam.ip}?t=${Date.now()}`;
         const img = new Image();
+        let settled = false;
+        // Past internetda rasm yuklanishi cho'zilsa 15 soniyada yumshoq qayta urinish (ekranni o'chirmasdan!)
+        const loadTimeout = setTimeout(() => {
+          if (settled || !isMounted) return;
+          settled = true;
+          img.onload = null;
+          img.onerror = null;
+          failCountRef.current += 1;
+          const retryDelay = Math.min(8000, 2500 + failCountRef.current * 1000);
+          timer = setTimeout(loadNext, retryDelay);
+        }, 15000);
+
         img.onload = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(loadTimeout);
           img.onload = null;
           img.onerror = null;
           if (!isMounted) return;
           // Dummy 1x1 qora piksel tekshiruvi: faol kameradan kelgan haqiqiy rasm eni > 20px bo'ladi
           if (img.naturalWidth > 20) {
             failCountRef.current = 0;
+            hadValidFrame = true;
             setFrameSrc(nextUrl);
             setIsStreamingLive(true);
             setHasError(false);
-            // Lokal rejimda har 750ms, tunnel orqali har 1750ms yangilanadi
-            timer = setTimeout(loadNext, isDirectLocal ? 750 : 1750);
+            // Lokal rejimda har 1.5s, past/global internetda har 3.5s yangilanadi (tarmoqni bo'g'masdan uzluksiz ishlaydi)
+            timer = setTimeout(loadNext, isDirectLocal ? 1500 : 3500);
           } else {
-            // Kamera vaqtincha javob bermayapti (1x1 dummy rasm yoki oflayn)
+            // Kamera vaqtincha yangilanmoqda (1x1 dummy) — avvalgi kadrni saqlab turamiz, darhol ULANMAGAN qilmaymiz!
             failCountRef.current += 1;
-            if (failCountRef.current >= 3) {
+            if (failCountRef.current >= 8 && !hadValidFrame) {
               setIsStreamingLive(false);
-              setFrameSrc(null);
               setHasError(true);
             }
-            timer = setTimeout(loadNext, 3000);
+            timer = setTimeout(loadNext, 3500);
           }
         };
         img.onerror = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(loadTimeout);
           img.onload = null;
           img.onerror = null;
           if (!isMounted) return;
           failCountRef.current += 1;
-          if (failCountRef.current >= 3) {
+          // Past internet / qisqa Wi-Fi uzilishida hech qachon butunlay to'xtab qolmaymiz — oxirgi kadrni ushlab turib qayta ulanaveramiz!
+          if (failCountRef.current >= 8 && !hadValidFrame) {
             setIsStreamingLive(false);
-            setFrameSrc(null);
             setHasError(true);
           }
-          timer = setTimeout(loadNext, 2500);
+          const retryDelay = Math.min(8000, 2500 + failCountRef.current * 1000);
+          timer = setTimeout(loadNext, retryDelay);
         };
         img.src = nextUrl;
       };
@@ -613,15 +648,18 @@ export const DirectorDashboard = () => {
     selectedSchoolId,
     updateSchoolMonitorCredentials
   } = useSchool();
-  const isLocalHost = typeof window !== 'undefined' && (
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isLocalHost = typeof window !== 'undefined' && !isHttpsPage && (
     window.location.hostname === 'localhost' || 
     window.location.hostname === '127.0.0.1' || 
     window.location.hostname.startsWith('192.168.') || 
     window.location.hostname.startsWith('10.')
   );
-  const effectiveBaseUrl = isLocalConnected
+  const effectiveBaseUrl = (!isHttpsPage && isLocalConnected)
     ? (bridgeUrl && bridgeUrl.startsWith('http') ? bridgeUrl : 'http://localhost:5001')
-    : (globalStreamUrl && globalStreamUrl.startsWith('http') && !isDeadTunnel(globalStreamUrl) ? globalStreamUrl : '');
+    : (globalStreamUrl && globalStreamUrl.startsWith(isHttpsPage ? 'https://' : 'http') && !isDeadTunnel(globalStreamUrl)
+        ? globalStreamUrl
+        : (bridgeUrl && bridgeUrl.startsWith(isHttpsPage ? 'https://' : 'http') && !isDeadTunnel(bridgeUrl) ? bridgeUrl : ''));
   const [selectedClass, setSelectedClass] = useState('all');
   const [cameraFilter, setCameraFilter] = useState('all'); // 'all', 'in', 'out'
   const [cameraMode, setCameraMode] = useState('live'); // 'live' yoki 'playback'
@@ -1492,9 +1530,11 @@ export const DirectorDashboard = () => {
                 const rawModalFrame = cameraLatestFrames?.[activeModalCam.ip];
                 const isValidSrc = (s) => typeof s === 'string' && (s.startsWith('data:image/') || s.startsWith('http://') || s.startsWith('https://') || s.startsWith('/'));
                 const modalCloudFrame = (rawModalFrame && isValidSrc(rawModalFrame)) ? rawModalFrame : null;
-                const cleanStreamBase = isLocalConnected
+                const cleanStreamBase = (!isHttpsPage && isLocalConnected)
                   ? (bridgeUrl && bridgeUrl.startsWith('http') ? bridgeUrl : 'http://localhost:5001')
-                  : (globalStreamUrl && globalStreamUrl.startsWith('http') && !isDeadTunnel(globalStreamUrl) ? globalStreamUrl : null);
+                  : (globalStreamUrl && globalStreamUrl.startsWith(isHttpsPage ? 'https://' : 'http') && !isDeadTunnel(globalStreamUrl)
+                      ? globalStreamUrl
+                      : (bridgeUrl && bridgeUrl.startsWith(isHttpsPage ? 'https://' : 'http') && !isDeadTunnel(bridgeUrl) ? bridgeUrl : null));
                 const modalLiveUrl = cleanStreamBase && (isLocalConnected || isSchoolLocalOnline) 
                   ? `${cleanStreamBase.replace(/\/+$/, '')}/api/camera/stream/${activeModalCam.ip}` 
                   : null;

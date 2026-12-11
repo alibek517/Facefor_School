@@ -64,9 +64,14 @@ const tunnelFailureMap = new Map();
 const markTunnelFailure = (url, clearCallback) => {
   if (!url || typeof url !== 'string') return;
   const clean = url.trim().replace(/\/+$/, '');
+  // Lokal Wi-Fi / LAN manzillarini hech qachon deadTunnelsSet ga qo'shmaymiz — Wi-Fi sekinlashsa ham qayta ulanaveradi!
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.)/i.test(clean)) {
+    return;
+  }
   const count = (tunnelFailureMap.get(clean) || 0) + 1;
   tunnelFailureMap.set(clean, count);
-  if (count >= 2) {
+  // Past internetda tunnelni 2 ta xatoda darhol o'chirmaslik (kamida 6 ta ketma-ket xato bo'lsin)
+  if (count >= 6) {
     deadTunnelsSet.add(clean);
     if (typeof window !== 'undefined') {
       try {
@@ -445,7 +450,7 @@ export const SchoolProvider = ({ children }) => {
       try {
         const targetUrl = getActiveBridgeUrl();
         if (targetUrl) {
-          const res = await fetch(`${targetUrl}/api/school/data?schoolId=${schoolId}`, { signal: AbortSignal.timeout(3000) });
+          const res = await fetch(`${targetUrl}/api/school/data?schoolId=${schoolId}`, { signal: AbortSignal.timeout(15000) });
           if (res.ok) {
             const json = await res.json();
             if (json.success && json.data) {
@@ -538,7 +543,7 @@ export const SchoolProvider = ({ children }) => {
     const cleanUrl = targetUrl.replace(/\/+$/, '');
     if (deadTunnelsSet.has(cleanUrl)) return;
     try {
-      const sRes = await fetch(`${cleanUrl}/api/school/data`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
+      const sRes = await fetch(`${cleanUrl}/api/school/data`, { signal: AbortSignal.timeout(15000) }).catch(() => null);
       if (sRes && sRes.ok) {
         markTunnelSuccess(cleanUrl);
         const sJson = await sRes.json().catch(() => null);
@@ -1152,7 +1157,11 @@ export const SchoolProvider = ({ children }) => {
   const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
   const bridgeHost = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost';
   const isCloudflareTunnel = typeof window !== 'undefined' && window.location.hostname.includes('trycloudflare.com');
-  const validGlobalStream = (globalStreamUrl && globalStreamUrl.startsWith('http') && !deadTunnelsSet.has(globalStreamUrl.replace(/\/+$/, ''))) ? globalStreamUrl : '';
+  const validGlobalStream = (
+    globalStreamUrl &&
+    globalStreamUrl.startsWith(isHttps ? 'https://' : 'http') &&
+    !deadTunnelsSet.has(globalStreamUrl.replace(/\/+$/, ''))
+  ) ? globalStreamUrl : '';
   const BRIDGE_API = (isLocalHostEnv && !isHttps) 
     ? `http://${bridgeHost}:5001` 
     : (isCloudflareTunnel ? (typeof window !== 'undefined' ? window.location.origin : '') : validGlobalStream);
@@ -1670,7 +1679,7 @@ export const SchoolProvider = ({ children }) => {
 
       if (shouldProbeLocal) {
         try {
-          const res = await fetch(`${activeBridge}/api/device/status`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
+          const res = await fetch(`${activeBridge}/api/device/status`, { signal: AbortSignal.timeout(12000) }).catch(() => null);
           if (res && res.ok) {
             markTunnelSuccess(activeBridge);
             const json = await res.json().catch(() => null);
@@ -1686,9 +1695,15 @@ export const SchoolProvider = ({ children }) => {
               if (json.globalStreamUrl) updateGlobalStreamUrl(json.globalStreamUrl);
               localReachable = true;
               localFailuresCount.current = 0;
-              setIsLocalConnected(true);
+              const isActualLocalBridge = Boolean(
+                isLocalHostEnv &&
+                !isHttps &&
+                activeBridge &&
+                !activeBridge.includes('trycloudflare.com')
+              );
+              setIsLocalConnected(isActualLocalBridge);
               setIsSchoolLocalOnline(true);
-              setNetworkMode('local');
+              setNetworkMode(isActualLocalBridge ? 'local' : 'global');
             }
           } else {
             markTunnelFailure(activeBridge, handleDeadTunnelEviction);
@@ -1705,7 +1720,7 @@ export const SchoolProvider = ({ children }) => {
       if (localReachable) {
         connectWebSocket(activeBridge || BRIDGE_API);
         try {
-          const evRes = await fetch(`${activeBridge}/api/device/events`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+          const evRes = await fetch(`${activeBridge}/api/device/events`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
           if (evRes && evRes.ok) {
             const evJson = await evRes.json().catch(() => null);
             if (evJson && evJson.data) applyScansIfChanged(evJson.data);
@@ -1725,7 +1740,7 @@ export const SchoolProvider = ({ children }) => {
         const activeTunnel = getActiveBridgeUrl();
         if (activeTunnel && !deadTunnelsSet.has(activeTunnel.replace(/\/+$/, ''))) {
           try {
-            const evRes = await fetch(`${activeTunnel}/api/device/events`, { signal: AbortSignal.timeout(4000) }).catch(() => null);
+            const evRes = await fetch(`${activeTunnel}/api/device/events`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
             if (evRes && evRes.ok) {
               markTunnelSuccess(activeTunnel);
               const evJson = await evRes.json().catch(() => null);
@@ -1887,7 +1902,9 @@ export const SchoolProvider = ({ children }) => {
   // Apparatdagi foydalanuvchilar ro'yxatini yuklash
   const fetchDeviceUsers = async () => {
     try {
-      const res = await fetch('http://localhost:5001/api/device/users?limit=200');
+      const targetUrl = getActiveBridgeUrl();
+      if (!targetUrl) return [];
+      const res = await fetch(`${targetUrl}/api/device/users?limit=200`);
       if (res.ok) {
         const json = await res.json();
         return json.users || [];
