@@ -51,7 +51,10 @@ export const ClassTeacherView = () => {
     navigateTo
   } = useSchool();
 
-  const effectiveBaseUrl = isLocalConnected ? (bridgeUrl || 'http://localhost:5001') : (globalStreamUrl || bridgeUrl || 'http://localhost:5001');
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const effectiveBaseUrl = (!isHttpsPage && isLocalConnected)
+    ? (bridgeUrl || 'http://localhost:5001')
+    : ([globalStreamUrl, bridgeUrl].find(u => u && u.startsWith(isHttpsPage ? 'https://' : 'http')) || (isHttpsPage ? '' : 'http://localhost:5001'));
 
   // Joriy o'qituvchini aniq topish
   const currentTeacher = useMemo(() => {
@@ -220,31 +223,41 @@ export const ClassTeacherView = () => {
     });
   }, [recentFaceScans, todayStr]);
 
-  // Bugungi sinf davomat ro'yxati (o'qituvchi kiritgan yozuvlar)
+  // Bugungi sinf davomat ro'yxati (faqat bugungi sana bo'yicha o'qituvchi kiritgan yozuvlar)
   const myAttendance = useMemo(() => {
-    return (attendanceList || []).find(a => a.classId === myClass.id && (a.date === todayStr || !a.date));
+    return (attendanceList || []).find(a => a.classId === myClass.id && a.date === todayStr);
   }, [attendanceList, myClass.id, todayStr]);
 
   // Har bir o'quvchining bugungi ANIQ va KAFOLATLI davomat holati
   const studentAttendanceList = useMemo(() => {
-    return myStudents.map(st => {
-      const normId = String(st.studentId || st.faceId || st.id || '').replace(/^s-/, '').replace(/^0+/, '');
-      const stName = (st.fullName || st.name || '').toLowerCase().trim();
+    const normStr = (v) => String(v || '').toLowerCase().replace(/[‘’`´ʻʼ']/g, "'").replace(/\s+/g, ' ').trim();
+    const normCode = (v) => String(v || '').replace(/^s-/, '').replace(/^0+/, '').trim();
 
-      // Bugungi Face-ID skanlaridan tekshirish
+    return myStudents.map(st => {
+      const idCandidates = new Set(
+        [st.employeeNo, st.studentId, st.faceId, st.id].map(normCode).filter(Boolean)
+      );
+      const stName = normStr(st.fullName || st.name);
+
+      // Bugungi Face-ID skanlaridan tekshirish (ID va normallashtirilgan ism bo'yicha)
       const scans = todayScans.filter(s => {
-        const sEmp = String(s.employeeNo || '').replace(/^0+/, '');
-        const sName = (s.name || '').toLowerCase().trim();
-        return (normId && sEmp && sEmp === normId) || (sName && stName && (sName === stName || sName.includes(stName) || stName.includes(sName)));
+        const sEmp = normCode(s.employeeNo);
+        const sName = normStr(s.name);
+        if (sEmp && idCandidates.has(sEmp)) return true;
+        if (sName && stName && (sName === stName || sName.includes(stName) || stName.includes(sName))) return true;
+        return false;
       });
 
       const inScans = scans.filter(s => s.direction === 'in');
       const outScans = scans.filter(s => s.direction === 'out');
-      const firstInScan = inScans[inScans.length - 1] || inScans[0];
+      const firstInScan = inScans[inScans.length - 1] || inScans[0] || scans[scans.length - 1] || scans[0];
       const hasAnyScan = scans.length > 0;
 
-      // Rasmiy o'qituvchi yozuvi (agar mavjud bo'lsa)
-      const rec = myAttendance?.records?.find(r => r.studentId === st.id || r.studentId === st.studentId);
+      // Rasmiy o'qituvchi yozuvi (agar bugungi sana uchun mavjud bo'lsa)
+      const rec = myAttendance?.records?.find(r => {
+        const rId = normCode(r.studentId);
+        return r.studentId === st.id || r.studentId === st.studentId || (rId && idCandidates.has(rId));
+      });
 
       let inTime = null;
       let outTime = null;
@@ -261,18 +274,27 @@ export const ClassTeacherView = () => {
         outTime = rec.outTime;
       }
 
+      // Ustuvorlik: Agar o'quvchi bugun Face-ID dan o'tgan bo'lsa (hasAnyScan), hech qachon "Kelmagan (Sababsiz)" bo'lib qolmaydi!
       let status = 'absent';
-      if (rec && rec.status) {
+      if (hasAnyScan) {
+        if (rec && (rec.status === 'present' || rec.status === 'late' || rec.status === 'exited')) {
+          status = rec.status === 'exited' ? 'present' : rec.status;
+        } else {
+          // Agar birinchi kirishi 08:30 dan kech bo'lsa kechikkan deb hisoblanadi
+          const isLateScan = inTime && inTime > '08:30:00';
+          status = isLateScan ? 'late' : 'present';
+        }
+      } else if (rec && rec.status) {
         status = rec.status === 'exited' ? 'present' : rec.status;
-      } else if (hasAnyScan) {
-        // Agar birinchi kirishi 08:30 dan kech bo'lsa kechikkan deb hisoblanadi
-        const isLateScan = inTime && inTime > '08:30:00';
-        status = isLateScan ? 'late' : 'present';
       } else {
         status = 'absent';
       }
 
-      const reason = rec?.reason || (status === 'absent' ? 'Sababsiz' : (status === 'late' ? 'Kechikkan' : ''));
+      const reason = status === 'present'
+        ? ''
+        : (rec?.reason && status === rec?.status
+            ? rec.reason
+            : (status === 'absent' ? 'Sababsiz' : (status === 'late' ? 'Kechikkan' : '')));
 
       return {
         ...st,
