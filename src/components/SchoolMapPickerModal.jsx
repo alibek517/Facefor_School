@@ -503,16 +503,6 @@ export const SchoolMapPickerModal = ({
                 <Navigation className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin' : ''}`} />
                 <span>{isLocating ? 'Aniqlanmoqda...' : 'Mening GPS joylashuvim'}</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => handleCoordManualChange(41.5515, 60.6315)}
-                className="px-2.5 py-1.5 bg-white dark:bg-slate-700 hover:bg-slate-50 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all"
-                title="Urganch shahar markaziga qaytarish"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Markazga</span>
-              </button>
             </div>
           </div>
 
