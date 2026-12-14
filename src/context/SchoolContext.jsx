@@ -388,8 +388,30 @@ export const SchoolProvider = ({ children }) => {
     }))
   }));
 
-  // Maktablar (Schools) ro'yxati va tanlangan maktab (BigAdmin uchun) - 100% Supabase bulutida saqlanadi
-  const [schools, setSchools] = useState(INITIAL_SCHOOLS);
+  // Maktablar (Schools) ro'yxati va tanlangan maktab (saqlangan GPS koordinatalari va bino konturi localStorage da ham saqlanadi!)
+  const applyLocalGeoOverrides = (schoolList) => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('school_geo_overrides') : null;
+      if (!raw) return schoolList;
+      const geoMap = JSON.parse(raw);
+      if (!geoMap || typeof geoMap !== 'object') return schoolList;
+      return (schoolList || []).map(s => {
+        const g = geoMap[s.id];
+        if (!g) return s;
+        return {
+          ...s,
+          lat: g.lat !== undefined ? g.lat : s.lat,
+          lng: g.lng !== undefined ? g.lng : s.lng,
+          radiusMeters: g.radiusMeters !== undefined ? g.radiusMeters : s.radiusMeters,
+          polygon: g.polygon !== undefined ? g.polygon : s.polygon
+        };
+      });
+    } catch (e) {
+      return schoolList;
+    }
+  };
+
+  const [schools, setSchools] = useState(() => applyLocalGeoOverrides(INITIAL_SCHOOLS));
   const [selectedSchoolId, setSelectedSchoolId] = useState(() => {
     try {
       const saved = localStorage.getItem('school_selected_id');
@@ -855,16 +877,24 @@ export const SchoolProvider = ({ children }) => {
     };
   }, []);
 
-  // LocalStorage'ni toza saqlash: FAQAT login tokeni (auth_token) va joriy login foydalanuvchisi (school_user) saqlanadi!
-  // Barcha maktab ma'lumotlari, 1 yillik davomatlar tarixi, o'quvchilar va o'qituvchilar 100% Supabase da saqlanadi.
+  // LocalStorage'ni toza saqlash: zarur kalitlar, GPS tarixi va maktab bino konturi o'chirilmaydi!
   useEffect(() => {
     try {
-      const allowedKeys = new Set(['auth_token', 'school_user', 'school_theme', 'school_selected_id']);
+      const allowedKeys = new Set([
+        'auth_token',
+        'school_user',
+        'school_theme',
+        'school_selected_id',
+        'school_geo_overrides',
+        'saved_bridge_url',
+        'offline_teacher_location_queue',
+        'school_teacher_id',
+        'school_local_warning_snooze'
+      ]);
       const allKeys = Object.keys(localStorage);
       allKeys.forEach(k => {
-        if (!allowedKeys.has(k)) {
-          localStorage.removeItem(k);
-        }
+        if (allowedKeys.has(k) || k.startsWith('teacher_loc_history_')) return;
+        localStorage.removeItem(k);
       });
     } catch (e) {}
   }, []);
@@ -1295,7 +1325,7 @@ export const SchoolProvider = ({ children }) => {
           if (cloudData.attendanceList) setAttendanceList(cloudData.attendanceList);
           if (cloudData.teacherAttendance) setTeacherAttendance(cloudData.teacherAttendance);
           if (cloudData.school_list && Array.isArray(cloudData.school_list) && cloudData.school_list.length > 0) {
-            setSchools(cloudData.school_list);
+            setSchools(applyLocalGeoOverrides(cloudData.school_list));
           }
           if (cloudData.hourlyAttendance) setHourlyAttendance(cloudData.hourlyAttendance);
           if (cloudData.notifications && Array.isArray(cloudData.notifications)) {
@@ -2376,6 +2406,23 @@ export const SchoolProvider = ({ children }) => {
   };
 
   const updateSchool = async (schoolData) => {
+    // Maktab GPS koordinatalari, radiusi va aniq bino konturini darhol localStorage ga saqlash (sahifa yangilanganda hech qachon yo'qolmaydi!)
+    if (schoolData && schoolData.id && (schoolData.lat !== undefined || schoolData.lng !== undefined || schoolData.radiusMeters !== undefined || schoolData.polygon !== undefined)) {
+      try {
+        const prevRaw = localStorage.getItem('school_geo_overrides');
+        const geoMap = prevRaw ? JSON.parse(prevRaw) : {};
+        geoMap[schoolData.id] = {
+          ...(geoMap[schoolData.id] || {}),
+          ...(schoolData.lat !== undefined ? { lat: Number(schoolData.lat) } : {}),
+          ...(schoolData.lng !== undefined ? { lng: Number(schoolData.lng) } : {}),
+          ...(schoolData.radiusMeters !== undefined ? { radiusMeters: Number(schoolData.radiusMeters) } : {}),
+          ...(schoolData.polygon !== undefined ? { polygon: schoolData.polygon } : {}),
+          updatedAt: Date.now()
+        };
+        localStorage.setItem('school_geo_overrides', JSON.stringify(geoMap));
+      } catch (e) {}
+    }
+
     setSchools(prev => {
       const updated = prev.map(s => s.id === schoolData.id ? { ...s, ...schoolData } : s);
       saveModuleToSupabase('school_list', updated).catch(() => {});
