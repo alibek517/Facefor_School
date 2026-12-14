@@ -52,9 +52,11 @@ export const CameraPlaybackView = ({
   onSwitchToLive
 }) => {
   const { isLocalConnected, cameraLatestFrames, globalStreamUrl } = useSchool();
-  const activeBaseUrl = (passedEffectiveBaseUrl && passedEffectiveBaseUrl.startsWith('http') ? passedEffectiveBaseUrl : '') ||
-    (globalStreamUrl && globalStreamUrl.startsWith('http') ? globalStreamUrl : '') ||
-    (isLocalConnected ? 'http://localhost:5001' : '');
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const requiredPrefix = isHttpsPage ? 'https://' : 'http';
+  const activeBaseUrl = (passedEffectiveBaseUrl && passedEffectiveBaseUrl.startsWith(requiredPrefix) ? passedEffectiveBaseUrl : '') ||
+    (globalStreamUrl && globalStreamUrl.startsWith(requiredPrefix) ? globalStreamUrl : '') ||
+    (!isHttpsPage && isLocalConnected ? 'http://localhost:5001' : '');
 
   const todayStr = useMemo(() => {
     const d = new Date();

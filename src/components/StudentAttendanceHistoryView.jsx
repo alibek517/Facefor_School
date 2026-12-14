@@ -107,7 +107,10 @@ export const StudentAttendanceHistoryView = () => {
     globalStreamUrl 
   } = useSchool();
 
-  const effectiveBaseUrl = isLocalConnected ? (bridgeUrl || 'http://localhost:5001') : (globalStreamUrl || bridgeUrl || 'http://localhost:5001');
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const effectiveBaseUrl = (!isHttpsPage && isLocalConnected)
+    ? (bridgeUrl || 'http://localhost:5001')
+    : ([globalStreamUrl, bridgeUrl].find(u => u && u.startsWith(isHttpsPage ? 'https://' : 'http')) || (isHttpsPage ? '' : 'http://localhost:5001'));
 
   // Tanlangan sana (Dastlab bugungi kun)
   const todayStr = useMemo(() => getTodayDateStr(), []);

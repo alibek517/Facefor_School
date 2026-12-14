@@ -31,10 +31,18 @@ export const getStudentPhotoUrls = (studentOrEmp, effectiveBaseUrl, allStudents 
     return { primaryUrl: null, fallbackUrl: null };
   }
 
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const isSafeUrl = (u) => {
+    if (!u || typeof u !== 'string') return false;
+    if (u.startsWith('data:image/') || u.startsWith('https://') || u.startsWith('blob:')) return true;
+    if (!isHttpsPage && u.startsWith('http://')) return true;
+    return false;
+  };
+
   // Agar yuklangan maxsus rasm bo'lsa (Base64 yoki Cloud URL)
   if (typeof studentOrEmp === 'object') {
     const customPhoto = studentOrEmp.photo || studentOrEmp.photoUrl;
-    if (customPhoto && typeof customPhoto === 'string' && (customPhoto.startsWith('data:image/') || customPhoto.startsWith('http://') || customPhoto.startsWith('https://') || customPhoto.startsWith('blob:'))) {
+    if (isSafeUrl(customPhoto)) {
       return { primaryUrl: customPhoto, fallbackUrl: null };
     }
   }
@@ -43,7 +51,7 @@ export const getStudentPhotoUrls = (studentOrEmp, effectiveBaseUrl, allStudents 
   if (typeof studentOrEmp === 'object' && studentOrEmp.faceURL) {
     const u = String(studentOrEmp.faceURL);
     const isInternal = u.includes('192.168.') || u.includes('10.') || u.includes('172.');
-    if (!isInternal && (u.startsWith('http://') || u.startsWith('https://'))) {
+    if (!isInternal && isSafeUrl(u)) {
       return { primaryUrl: u, fallbackUrl: null };
     }
   }
@@ -67,7 +75,7 @@ export const getStudentPhotoUrls = (studentOrEmp, effectiveBaseUrl, allStudents 
 
     if (matched && (matched.photo || matched.photoUrl)) {
       const dbPhoto = matched.photo || matched.photoUrl;
-      if (typeof dbPhoto === 'string' && (dbPhoto.startsWith('data:image/') || dbPhoto.startsWith('http://') || dbPhoto.startsWith('https://') || dbPhoto.startsWith('blob:'))) {
+      if (isSafeUrl(dbPhoto)) {
         return { primaryUrl: dbPhoto, fallbackUrl: null };
       }
     }
