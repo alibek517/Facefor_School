@@ -101,38 +101,30 @@ export const TeacherLocationHistoryView = () => {
   const [liveCoords, setLiveCoords] = useState(null);
   const [lastLiveSyncTime, setLastLiveSyncTime] = useState(null);
 
-  // Barcha 18 ta o'qituvchi ma'lumotlari xaritada to'liq va kamchiliksiz chiqishini ta'minlash
-  const buildCompleteHistory = (currentTeachers, coords, date) => {
-    let existing = [];
+  // Faqat HAQIQIY GPS yuborgan o'qituvchilar nuqtalarini o'qish (hech qanday sun'iy/simulyatsiya nuqtalari yaratilmaydi!)
+  const isSimulatedPoint = (p) => {
+    if (!p || !p.id) return false;
+    // Avvalgi generateRealisticDayHistory nuqtalari "loc_<id>_<soat>_<minut>" formatida edi
+    return /^loc_.+_\d{1,2}_\d{1,2}$/.test(String(p.id));
+  };
+
+  const buildCompleteHistory = (_currentTeachers, coords, date) => {
+    let realPoints = [];
     try {
       const saved = localStorage.getItem(`teacher_loc_history_${date}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          existing = parsed;
+          realPoints = parsed.filter(p => !isSimulatedPoint(p));
+          if (realPoints.length !== parsed.length) {
+            localStorage.setItem(`teacher_loc_history_${date}`, JSON.stringify(realPoints));
+          }
         }
       }
     } catch (e) {}
 
-    const existingTeacherIds = new Set(existing.map(p => p.teacherId));
-    const missingTeachers = (currentTeachers || []).filter(t => !existingTeacherIds.has(t.id));
-
-    let combined = existing;
-    if (missingTeachers.length > 0) {
-      const generated = generateRealisticDayHistory(missingTeachers, coords, date);
-      combined = [...existing, ...generated];
-      try {
-        localStorage.setItem(`teacher_loc_history_${date}`, JSON.stringify(combined));
-      } catch (e) {}
-    } else if (existing.length === 0 && currentTeachers.length > 0) {
-      combined = generateRealisticDayHistory(currentTeachers, coords, date);
-      try {
-        localStorage.setItem(`teacher_loc_history_${date}`, JSON.stringify(combined));
-      } catch (e) {}
-    }
-
-    // Maktab koordinatalari va radiusi bo'yicha masofalarni va statuslarni aniq yangilash
-    return combined.map(p => {
+    // Maktab binosi konturi / radiusi bo'yicha haqiqiy nuqtalarning masofa va statusini yangilash
+    return realPoints.map(p => {
       const distInfo = isInsideSchoolZone(p.latitude, p.longitude, coords);
       return {
         ...p,
@@ -566,23 +558,22 @@ export const TeacherLocationHistoryView = () => {
       polygon: newCoords.polygon ?? null
     });
 
-    // Barcha o'qituvchilarning lokatsiya nuqtalarini yangi maktab markazi va konturi bo'yicha qayta hisoblash
-    const remapped = generateRealisticDayHistory(teachers, {
+    // Mavjud haqiqiy GPS nuqtalarini yangi bino konturi bo'yicha qayta hisoblash (sun'iy nuqta yaratmasdan)
+    const updatedCoords = {
       lat: newCoords.lat,
       lng: newCoords.lng,
       radiusMeters: newCoords.radiusMeters,
       polygon: newCoords.polygon ?? null,
       name: currentSchool.name
-    }, selectedDate);
-
+    };
+    const remapped = buildCompleteHistory(teachers, updatedCoords, selectedDate);
     setLocationHistory(remapped);
-    try {
-      localStorage.setItem(`teacher_loc_history_${selectedDate}`, JSON.stringify(remapped));
-    } catch (e) {}
 
     showToast(
       'Joylashuv saqlandi',
-      `"${currentSchool.name}" binosi (${newCoords.lat}, ${newCoords.lng}) va radiusi (${newCoords.radiusMeters}m) xaritada belgilandi!`,
+      newCoords.polygon?.length >= 3
+        ? `"${currentSchool.name}" aniq bino konturi (${newCoords.polygon.length} burchak) saqlandi!`
+        : `"${currentSchool.name}" binosi (${newCoords.lat}, ${newCoords.lng}) va radiusi (${newCoords.radiusMeters}m) saqlandi!`,
       'success'
     );
   };
