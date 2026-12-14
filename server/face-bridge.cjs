@@ -2498,8 +2498,19 @@ const server = http.createServer(async (req, res) => {
         if (payload.phone !== undefined) school.phone = payload.phone.trim();
         if (payload.director !== undefined) school.director = payload.director.trim();
         if (payload.status) school.status = payload.status;
+        if (payload.lat !== undefined && !isNaN(Number(payload.lat))) school.lat = Number(payload.lat);
+        if (payload.lng !== undefined && !isNaN(Number(payload.lng))) school.lng = Number(payload.lng);
+        if (payload.radiusMeters !== undefined && !isNaN(Number(payload.radiusMeters))) {
+          school.radiusMeters = Number(payload.radiusMeters);
+        }
+        if (payload.polygon !== undefined) {
+          school.polygon = Array.isArray(payload.polygon) && payload.polygon.length >= 3
+            ? payload.polygon.map(pt => [Number(pt[0]), Number(pt[1])]).filter(pt => !isNaN(pt[0]) && !isNaN(pt[1]))
+            : null;
+        }
 
         saveSchoolDB(schoolDB);
+        syncModuleToSupabase('school_list', schoolDB.schools).catch(() => {});
         broadcastSSE('schools_updated', schoolDB.schools);
 
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

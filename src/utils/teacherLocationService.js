@@ -26,15 +26,84 @@ export function getDistanceInMeters(lat1, lon1, lat2, lon2) {
   return Math.round(R * c);
 }
 
-// O'qituvchi maktab hududi (binosi) ichidami yoki tashqarisidami?
+// Nuqta ko'pburchak (aniq bino konturi) ichidami? (Ray-Casting algoritmi)
+export function isPointInPolygon(lat, lon, polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return false;
+  const x = Number(lat);
+  const y = Number(lon);
+  if (isNaN(x) || isNaN(y)) return false;
+
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = Number(polygon[i][0]), yi = Number(polygon[i][1]);
+    const xj = Number(polygon[j][0]), yj = Number(polygon[j][1]);
+    const intersect = ((yi > y) !== (yj > y)) &&
+      (x < ((xj - xi) * (y - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+// Nuqtadan ko'pburchak chegarasigacha bo'lgan eng yaqin masofa (metrda)
+export function getDistanceToPolygonMeters(lat, lon, polygon) {
+  if (!Array.isArray(polygon) || polygon.length < 3) return 0;
+  if (isPointInPolygon(lat, lon, polygon)) return 0;
+
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const toXY = (la, lo) => [lo * 111320 * cosLat, la * 111320];
+  const [px, py] = toXY(lat, lon);
+
+  let minDist = Infinity;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [ax, ay] = toXY(Number(polygon[j][0]), Number(polygon[j][1]));
+    const [bx, by] = toXY(Number(polygon[i][0]), Number(polygon[i][1]));
+    const dx = bx - ax, dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq > 0 ? ((px - ax) * dx + (py - ay) * dy) / lenSq : 0;
+    t = Math.max(0, Math.min(1, t));
+    const cx = ax + t * dx;
+    const cy = ay + t * dy;
+    const d = Math.hypot(px - cx, py - cy);
+    if (d < minDist) minDist = d;
+  }
+  return Math.round(minDist === Infinity ? 0 : minDist);
+}
+
+// Ko'pburchak markazini (centroid) hisoblash
+export function getPolygonCentroid(polygon) {
+  if (!Array.isArray(polygon) || polygon.length === 0) return null;
+  let sumLat = 0, sumLng = 0;
+  polygon.forEach(pt => {
+    sumLat += Number(pt[0]);
+    sumLng += Number(pt[1]);
+  });
+  return {
+    lat: +(sumLat / polygon.length).toFixed(6),
+    lng: +(sumLng / polygon.length).toFixed(6)
+  };
+}
+
+// O'qituvchi maktab hududi (aniq bino konturi yoki doira) ichidami yoki tashqarisidami?
 export function isInsideSchoolZone(lat, lon, schoolCoords = SCHOOL_DEFAULT_COORDS) {
   const target = schoolCoords || SCHOOL_DEFAULT_COORDS;
+  // Agar aniq bino konturi (ko'pburchak >= 3 nuqta) belgilangan bo'lsa, faqat bino ichini hisoblaydi (qo'shni uylar kirmaydi!)
+  if (Array.isArray(target.polygon) && target.polygon.length >= 3) {
+    const inside = isPointInPolygon(lat, lon, target.polygon);
+    const edgeDist = inside ? 0 : getDistanceToPolygonMeters(lat, lon, target.polygon);
+    return {
+      isInside: inside,
+      distanceMeters: edgeDist,
+      radiusMeters: target.radiusMeters || 180,
+      mode: 'polygon'
+    };
+  }
   const dist = getDistanceInMeters(lat, lon, target.lat, target.lng);
   const radius = target.radiusMeters || 180;
   return {
     isInside: dist <= radius,
     distanceMeters: dist,
-    radiusMeters: radius
+    radiusMeters: radius,
+    mode: 'circle'
   };
 }
 

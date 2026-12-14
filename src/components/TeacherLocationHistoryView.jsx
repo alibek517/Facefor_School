@@ -63,6 +63,7 @@ export const TeacherLocationHistoryView = () => {
     lat: Number(currentSchool?.lat) || SCHOOL_DEFAULT_COORDS.lat || 41.5515,
     lng: Number(currentSchool?.lng) || SCHOOL_DEFAULT_COORDS.lng || 60.6315,
     radiusMeters: Number(currentSchool?.radiusMeters || currentSchool?.radius) || SCHOOL_DEFAULT_COORDS.radiusMeters || 180,
+    polygon: Array.isArray(currentSchool?.polygon) && currentSchool.polygon.length >= 3 ? currentSchool.polygon : null,
     name: currentSchool?.name || SCHOOL_DEFAULT_COORDS.name
   }), [currentSchool]);
 
@@ -159,6 +160,7 @@ export const TeacherLocationHistoryView = () => {
   const markersLayerRef = useRef(null);
   const trajectoryLayerRef = useRef(null);
   const schoolCircleRef = useRef(null);
+  const schoolPolygonRef = useRef(null);
   const schoolMarkerRef = useRef(null);
 
   // Vaqtni minutlardan "HH:mm" formatiga o'tkazish
@@ -286,9 +288,30 @@ export const TeacherLocationHistoryView = () => {
   // Maktab koordinatalari yoki radiusi o'zgarganda xarita doirasi va markeri yangilanadi
   useEffect(() => {
     if (!mapInstanceRef.current) return;
+    const hasPoly = Array.isArray(schoolCoords.polygon) && schoolCoords.polygon.length >= 3;
+
+    if (schoolPolygonRef.current) {
+      mapInstanceRef.current.removeLayer(schoolPolygonRef.current);
+      schoolPolygonRef.current = null;
+    }
+    if (hasPoly) {
+      const poly = L.polygon(schoolCoords.polygon, {
+        color: '#059669',
+        fillColor: '#10b981',
+        fillOpacity: 0.25,
+        weight: 3
+      }).addTo(mapInstanceRef.current);
+      poly.bindPopup(`<b>🏫 ${schoolCoords.name}</b><br/>Aniq bino konturi (${schoolCoords.polygon.length} burchak)`);
+      schoolPolygonRef.current = poly;
+    }
+
     if (schoolCircleRef.current) {
       schoolCircleRef.current.setLatLng([schoolCoords.lat, schoolCoords.lng]);
       schoolCircleRef.current.setRadius(schoolCoords.radiusMeters);
+      schoolCircleRef.current.setStyle({
+        opacity: hasPoly ? 0 : 1,
+        fillOpacity: hasPoly ? 0 : 0.18
+      });
       schoolCircleRef.current.bindPopup(`<b>🏫 ${schoolCoords.name}</b><br/>Hudud radiusi: ${schoolCoords.radiusMeters} metr`);
     }
     if (schoolMarkerRef.current) {
@@ -539,14 +562,16 @@ export const TeacherLocationHistoryView = () => {
       id: currentSchool.id,
       lat: newCoords.lat,
       lng: newCoords.lng,
-      radiusMeters: newCoords.radiusMeters
+      radiusMeters: newCoords.radiusMeters,
+      polygon: newCoords.polygon ?? null
     });
 
-    // Barcha o'qituvchilarning lokatsiya nuqtalarini yangi maktab markazi bo'yicha qayta hisoblash
+    // Barcha o'qituvchilarning lokatsiya nuqtalarini yangi maktab markazi va konturi bo'yicha qayta hisoblash
     const remapped = generateRealisticDayHistory(teachers, {
       lat: newCoords.lat,
       lng: newCoords.lng,
       radiusMeters: newCoords.radiusMeters,
+      polygon: newCoords.polygon ?? null,
       name: currentSchool.name
     }, selectedDate);
 

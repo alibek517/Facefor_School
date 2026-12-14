@@ -36,6 +36,7 @@ export const TeacherGPSWatcherBar = () => {
     lat: Number(currentSchool?.lat) || SCHOOL_DEFAULT_COORDS.lat || 41.5515,
     lng: Number(currentSchool?.lng) || SCHOOL_DEFAULT_COORDS.lng || 60.6315,
     radiusMeters: Number(currentSchool?.radiusMeters || currentSchool?.radius) || SCHOOL_DEFAULT_COORDS.radiusMeters || 180,
+    polygon: Array.isArray(currentSchool?.polygon) && currentSchool.polygon.length >= 3 ? currentSchool.polygon : null,
     name: currentSchool?.name || SCHOOL_DEFAULT_COORDS.name
   };
 

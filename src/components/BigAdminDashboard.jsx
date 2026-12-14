@@ -122,15 +122,17 @@ export const BigAdminDashboard = () => {
         id: selectedSchoolForMap.id,
         lat: coords.lat,
         lng: coords.lng,
-        radiusMeters: coords.radiusMeters
+        radiusMeters: coords.radiusMeters,
+        polygon: coords.polygon ?? null
       });
-      showToast('Joylashuv saqlandi', `"${selectedSchoolForMap.name}" binosi va radiusi saqlandi!`, 'success');
+      showToast('Joylashuv saqlandi', `"${selectedSchoolForMap.name}" binosi va hududi saqlandi!`, 'success');
     }
     setSchoolFormData(prev => ({
       ...prev,
       lat: coords.lat,
       lng: coords.lng,
-      radiusMeters: coords.radiusMeters
+      radiusMeters: coords.radiusMeters,
+      polygon: coords.polygon ?? null
     }));
     setShowMapPickerModal(false);
   };

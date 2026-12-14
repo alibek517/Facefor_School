@@ -13,9 +13,12 @@ import {
   RotateCcw,
   Pencil,
   MoveHorizontal,
-  Maximize2
+  Maximize2,
+  Pentagon,
+  Undo2,
+  Trash2
 } from 'lucide-react';
-import { SCHOOL_DEFAULT_COORDS } from '../utils/teacherLocationService';
+import { SCHOOL_DEFAULT_COORDS, getPolygonCentroid } from '../utils/teacherLocationService';
 
 // Markazdan berilgan radius (metr) bo'yicha sharqiy chekka nuqta koordinatasini hisoblash
 function getHandleLatLng(centerLat, centerLng, radius) {
@@ -37,8 +40,12 @@ export const SchoolMapPickerModal = ({
   const [lat, setLat] = useState(defaultLat);
   const [lng, setLng] = useState(defaultLng);
   const [radiusMeters, setRadiusMeters] = useState(defaultRadius);
+  const [polygonPoints, setPolygonPoints] = useState(() =>
+    Array.isArray(school?.polygon) && school.polygon.length >= 3 ? school.polygon : []
+  );
   const [isLocating, setIsLocating] = useState(false);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
+  const [isPolygonMode, setIsPolygonMode] = useState(false);
   const [drawMessage, setDrawMessage] = useState('');
 
   const mapContainerRef = useRef(null);
@@ -46,6 +53,7 @@ export const SchoolMapPickerModal = ({
   const markerRef = useRef(null);
   const circleRef = useRef(null);
   const handleMarkerRef = useRef(null);
+  const polygonLayerRef = useRef(null);
   const drawGuideLineRef = useRef(null);
 
   // Modal ochilganda qiymatlarni qayta yuklash
@@ -54,10 +62,13 @@ export const SchoolMapPickerModal = ({
       const initLat = Number(school?.lat) || SCHOOL_DEFAULT_COORDS.lat || 41.5515;
       const initLng = Number(school?.lng) || SCHOOL_DEFAULT_COORDS.lng || 60.6315;
       const initRadius = Number(school?.radiusMeters || school?.radius) || SCHOOL_DEFAULT_COORDS.radiusMeters || 180;
+      const initPoly = Array.isArray(school?.polygon) && school.polygon.length >= 3 ? school.polygon : [];
       setLat(initLat);
       setLng(initLng);
       setRadiusMeters(initRadius);
+      setPolygonPoints(initPoly);
       setIsDrawingMode(false);
+      setIsPolygonMode(false);
       setDrawMessage('');
     }
   }, [isOpen, school]);
@@ -74,14 +85,18 @@ export const SchoolMapPickerModal = ({
 
       const map = L.map(mapContainerRef.current, {
         center: [lat, lng],
-        zoom: 16,
+        zoom: 17,
+        maxZoom: 20,
         zoomControl: true
       });
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 19,
+        maxZoom: 20,
+        maxNativeZoom: 19,
         attribution: '&copy; OpenStreetMap contributors'
       }).addTo(map);
+
+      polygonLayerRef.current = L.layerGroup().addTo(map);
 
       // 1. Yashil hudud doirasi (radius)
       const circle = L.circle([lat, lng], {
@@ -194,7 +209,14 @@ export const SchoolMapPickerModal = ({
         const clickPos = e.latlng;
         const currentCenter = marker.getLatLng();
 
-        // Agar "Qo'l bilan radius chizish" rejimi faol bo'lsa:
+        // 1. Agar "Aniq bino konturi (Ko'pburchak)" chizish rejimi faol bo'lsa:
+        if (mapContainerRef.current?.getAttribute('data-polygon-mode') === 'true') {
+          const pt = [+clickPos.lat.toFixed(6), +clickPos.lng.toFixed(6)];
+          setPolygonPoints(prev => [...prev, pt]);
+          return;
+        }
+
+        // 2. Agar "Qo'l bilan radius chizish" rejimi faol bo'lsa:
         // Bosilgan nuqtagacha bo'lgan masofa to'g'ridan-to'g'ri maktab radiusi bo'ladi!
         if (mapContainerRef.current?.getAttribute('data-drawing-mode') === 'true') {
           const dist = Math.round(currentCenter.distanceTo(clickPos));
@@ -245,15 +267,72 @@ export const SchoolMapPickerModal = ({
     }
   }, [radiusMeters]);
 
-  // Qo'l bilan chizish rejimi o'zgarganda DOM atributini yangilash
+  // Qo'l bilan chizish rejimlari o'zgarganda DOM atributini yangilash
   useEffect(() => {
     if (mapContainerRef.current) {
       mapContainerRef.current.setAttribute('data-drawing-mode', isDrawingMode ? 'true' : 'false');
-      if (mapContainerRef.current) {
-        mapContainerRef.current.style.cursor = isDrawingMode ? 'crosshair' : 'default';
+      mapContainerRef.current.setAttribute('data-polygon-mode', isPolygonMode ? 'true' : 'false');
+      mapContainerRef.current.style.cursor = (isDrawingMode || isPolygonMode) ? 'crosshair' : 'default';
+    }
+  }, [isDrawingMode, isPolygonMode]);
+
+  // Ko'pburchak (aniq bino konturi) va uning suriladigan burchaklarini xaritada chizish
+  useEffect(() => {
+    const layer = polygonLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+
+    const hasPoly = polygonPoints.length >= 3;
+    // Agar aniq bino konturi belgilangan bo'lsa, atrofdagi uylarni qamrab oluvchi doirani yashiramiz
+    if (circleRef.current) {
+      circleRef.current.setStyle({
+        opacity: hasPoly ? 0 : 1,
+        fillOpacity: hasPoly ? 0 : 0.18
+      });
+    }
+    if (handleMarkerRef.current) {
+      handleMarkerRef.current.setOpacity(hasPoly ? 0 : 1);
+    }
+
+    if (polygonPoints.length >= 3) {
+      L.polygon(polygonPoints, {
+        color: '#059669',
+        fillColor: '#10b981',
+        fillOpacity: 0.28,
+        weight: 3
+      }).addTo(layer);
+    } else if (polygonPoints.length === 2) {
+      L.polyline(polygonPoints, {
+        color: '#059669',
+        weight: 3,
+        dashArray: '5, 5'
+      }).addTo(layer);
+    }
+
+    // Har bir burchak nuqtasi uchun suriladigan (draggable) tutqich
+    polygonPoints.forEach((pt, idx) => {
+      const vIcon = L.divIcon({
+        className: 'custom-poly-vertex',
+        html: `<div style="background:#059669; color:#fff; width:22px; height:22px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:10px; font-weight:800; border:2px solid #fff; box-shadow:0 2px 6px rgba(0,0,0,0.35); cursor:move;">${idx + 1}</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      const vm = L.marker(pt, { icon: vIcon, draggable: true, zIndexOffset: 1200 }).addTo(layer);
+      vm.on('dragend', (ev) => {
+        const p = ev.target.getLatLng();
+        setPolygonPoints(prev => prev.map((item, i) => i === idx ? [+p.lat.toFixed(6), +p.lng.toFixed(6)] : item));
+      });
+    });
+
+    if (hasPoly) {
+      const c = getPolygonCentroid(polygonPoints);
+      if (c) {
+        setLat(c.lat);
+        setLng(c.lng);
+        if (markerRef.current) markerRef.current.setLatLng([c.lat, c.lng]);
       }
     }
-  }, [isDrawingMode]);
+  }, [polygonPoints, isOpen]);
 
   // Koordinatalar qo'lda o'zgarganda marker, doira va tutqichni yangilash
   const handleCoordManualChange = (newLat, newLng) => {
@@ -298,11 +377,14 @@ export const SchoolMapPickerModal = ({
 
   // Saqlash
   const handleSave = () => {
+    const validPoly = polygonPoints.length >= 3 ? polygonPoints : null;
+    const centroid = validPoly ? getPolygonCentroid(validPoly) : null;
     if (onSave) {
       onSave({
-        lat: Number(lat),
-        lng: Number(lng),
-        radiusMeters: Number(radiusMeters)
+        lat: Number(centroid ? centroid.lat : lat),
+        lng: Number(centroid ? centroid.lng : lng),
+        radiusMeters: Number(radiusMeters),
+        polygon: validPoly
       });
     }
     onClose();
@@ -349,10 +431,56 @@ export const SchoolMapPickerModal = ({
           {/* Asboblar Paneli (Qo'l bilan chizish, Hozirgi lokatsiya, Standart markaz) */}
           <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-slate-100 dark:bg-slate-800/70 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
             <div className="flex items-center gap-2 flex-wrap">
-              {/* 1. Qo'l bilan radius chizish rejimi tugmasi */}
+              {/* 1. Aniq bino konturi (Ko'pburchak) chizish tugmasi */}
               <button
                 type="button"
-                onClick={() => setIsDrawingMode(!isDrawingMode)}
+                onClick={() => {
+                  const next = !isPolygonMode;
+                  setIsPolygonMode(next);
+                  if (next) setIsDrawingMode(false);
+                }}
+                className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-xs ${
+                  isPolygonMode
+                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-400 animate-pulse'
+                    : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-700 hover:bg-emerald-100'
+                }`}
+                title="Maktab binosining aniq burchaklarini belgilab chiqing — qo'shni uylar kirmaydi!"
+              >
+                <Pentagon className="w-3.5 h-3.5" />
+                <span>{isPolygonMode ? '🔷 Bino burchaklarini bosing...' : '🔷 Aniq Bino Konturini Chizish'}</span>
+              </button>
+
+              {polygonPoints.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setPolygonPoints(prev => prev.slice(0, -1))}
+                    className="px-2.5 py-1.5 rounded-lg font-bold bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600 hover:bg-slate-50 flex items-center gap-1"
+                    title="Oxirgi qo'yilgan burchakni olib tashlash"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>Orqaga ({polygonPoints.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setPolygonPoints([]); setIsPolygonMode(false); }}
+                    className="px-2.5 py-1.5 rounded-lg font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 flex items-center gap-1"
+                    title="Konturni o'chirib, doira rejimiga qaytish"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Tozalash</span>
+                  </button>
+                </>
+              )}
+
+              {/* 2. Qo'l bilan radius chizish rejimi tugmasi */}
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !isDrawingMode;
+                  setIsDrawingMode(next);
+                  if (next) setIsPolygonMode(false);
+                }}
                 className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-xs ${
                   isDrawingMode 
                     ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-400 animate-pulse' 
@@ -361,14 +489,8 @@ export const SchoolMapPickerModal = ({
                 title="Xaritada xohlagan nuqtani bosish orqali radiusni qo'l bilan belgilash"
               >
                 <Pencil className="w-3.5 h-3.5" />
-                <span>{isDrawingMode ? '✏️ Xaritadan Radiusni Bosing' : '✏️ Radiusni Qo\'lda Chizish'}</span>
+                <span>{isDrawingMode ? '✏️ Xaritadan Radiusni Bosing' : '✏️ Radius (Doira)'}</span>
               </button>
-
-              {/* 2. Tutqich haqida ma'lumot */}
-              <div className="hidden sm:flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                <MoveHorizontal className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Yashil <b>↔</b> tutqichni sichqoncha bilan tortib cho'zishingiz mumkin</span>
-              </div>
             </div>
 
             <div className="flex items-center gap-2">
@@ -395,6 +517,15 @@ export const SchoolMapPickerModal = ({
           </div>
 
           {/* Xabarnoma / Chizish yo'riqnomasi */}
+          {isPolygonMode && (
+            <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 rounded-xl text-xs font-semibold flex items-center gap-2">
+              <Pentagon className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>
+                <b>Aniq bino konturi faol ({polygonPoints.length} nuqta):</b> Maktab binosining burchaklarini ketma-ket bosing (kamida 3 ta, L-shakl uchun 6 ta nuqta). Har bir nuqtani keyin surib to'g'rilash mumkin — qo'shni uylar kirmaydi!
+              </span>
+            </div>
+          )}
+
           {isDrawingMode && (
             <div className="p-2.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded-xl text-xs font-semibold flex items-center gap-2 animate-bounce">
               <Pencil className="w-4 h-4 shrink-0 text-amber-600" />
@@ -418,10 +549,14 @@ export const SchoolMapPickerModal = ({
               className="w-full h-[340px] sm:h-[400px] z-10" 
             />
 
-            {/* Xarita ostidagi jonli radius ko'rsatkichi */}
+            {/* Xarita ostidagi jonli hudud ko'rsatkichi */}
             <div className="absolute bottom-2 left-2 z-20 bg-slate-950/85 text-white px-3 py-1.5 rounded-lg text-xs font-bold backdrop-blur-xs flex items-center gap-2 border border-white/10 shadow-lg">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-              <span>Yashil Hudud: <b className="text-emerald-300 font-mono text-sm">{radiusMeters} metr</b></span>
+              {polygonPoints.length >= 3 ? (
+                <span>Aniq Bino Konturi: <b className="text-emerald-300 font-mono text-sm">{polygonPoints.length} burchak</b></span>
+              ) : (
+                <span>Yashil Hudud: <b className="text-emerald-300 font-mono text-sm">{radiusMeters} metr</b></span>
+              )}
             </div>
 
             <div className="absolute top-2 left-2 z-20 bg-white/90 dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 px-2.5 py-1 rounded-md text-[11px] font-mono backdrop-blur-xs border border-slate-300 dark:border-slate-700">

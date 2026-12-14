@@ -1532,8 +1532,22 @@ export const SchoolProvider = ({ children }) => {
         } else if (type === 'cameras_updated' && Array.isArray(payload)) {
           setCameras(payload);
         } else if (type === 'schools_updated' && Array.isArray(payload)) {
-          setSchools(payload);
-          saveModuleToSupabase('school_list', payload).catch(() => {});
+          setSchools(prev => {
+            const prevMap = new Map((prev || []).map(s => [s.id, s]));
+            const merged = payload.map(s => {
+              const old = prevMap.get(s.id);
+              return {
+                ...(old || {}),
+                ...s,
+                lat: s.lat !== undefined ? s.lat : old?.lat,
+                lng: s.lng !== undefined ? s.lng : old?.lng,
+                radiusMeters: s.radiusMeters !== undefined ? s.radiusMeters : old?.radiusMeters,
+                polygon: s.polygon !== undefined ? s.polygon : old?.polygon
+              };
+            });
+            saveModuleToSupabase('school_list', merged).catch(() => {});
+            return merged;
+          });
         } else if (type === 'school_subscription_updated' && payload) {
           if (Array.isArray(payload.schools)) {
             setSchools(payload.schools);
@@ -2271,14 +2285,25 @@ export const SchoolProvider = ({ children }) => {
   // =================== BIG ADMIN: MAKTABLAR VA TURNIKETLARNI BOSHQARISH ===================
   const fetchSchoolsFromBackend = async () => {
     try {
-      const bridgeHost = localBridgeInfo?.ip || 'localhost';
-      const bridgePort = localBridgeInfo?.port || 5001;
-      const res = await fetch(`http://${bridgeHost}:${bridgePort}/api/schools`, { signal: AbortSignal.timeout(3000) });
+      const targetBridge = getActiveBridgeUrl() || BRIDGE_API || `http://${localBridgeInfo?.ip || 'localhost'}:${localBridgeInfo?.port || 5001}`;
+      const res = await fetch(`${targetBridge.replace(/\/+$/, '')}/api/schools`, { signal: AbortSignal.timeout(8000) });
       if (res.ok) {
         const data = await res.json();
         if (data.success && Array.isArray(data.schools) && data.schools.length > 0) {
-          setSchools(data.schools);
-          saveModuleToSupabase('school_list', data.schools).catch(() => {});
+          setSchools(prev => {
+            const prevMap = new Map((prev || []).map(s => [s.id, s]));
+            return data.schools.map(s => {
+              const old = prevMap.get(s.id);
+              return {
+                ...(old || {}),
+                ...s,
+                lat: s.lat !== undefined ? s.lat : old?.lat,
+                lng: s.lng !== undefined ? s.lng : old?.lng,
+                radiusMeters: s.radiusMeters !== undefined ? s.radiusMeters : old?.radiusMeters,
+                polygon: s.polygon !== undefined ? s.polygon : old?.polygon
+              };
+            });
+          });
         }
       }
     } catch (e) {}
@@ -2358,9 +2383,8 @@ export const SchoolProvider = ({ children }) => {
     });
 
     try {
-      const bridgeHost = localBridgeInfo?.ip || 'localhost';
-      const bridgePort = localBridgeInfo?.port || 5001;
-      await fetch(`http://${bridgeHost}:${bridgePort}/api/schools/update`, {
+      const targetBridge = getActiveBridgeUrl() || BRIDGE_API || `http://${localBridgeInfo?.ip || 'localhost'}:${localBridgeInfo?.port || 5001}`;
+      await fetch(`${targetBridge.replace(/\/+$/, '')}/api/schools/update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(schoolData)
