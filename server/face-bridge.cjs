@@ -2528,6 +2528,57 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 3b. O'qituvchilar haqiqiy GPS lokatsiyalari (GET / POST /api/teacher-locations)
+  if (pathname === '/api/teacher-locations' && req.method === 'GET') {
+    const reqDate = (parsedUrl.searchParams.get('date') || '').trim();
+    const allMap = (schoolDB && schoolDB.teacherLocations && typeof schoolDB.teacherLocations === 'object')
+      ? schoolDB.teacherLocations
+      : {};
+    const list = reqDate ? (allMap[reqDate] || []) : Object.values(allMap).flat();
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ success: true, data: list }));
+    return;
+  }
+
+  if (pathname === '/api/teacher-locations' && req.method === 'POST') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const pings = Array.isArray(payload.pings) ? payload.pings : (payload.ping ? [payload.ping] : (payload.latitude ? [payload] : []));
+        if (!schoolDB.teacherLocations || typeof schoolDB.teacherLocations !== 'object') {
+          schoolDB.teacherLocations = {};
+        }
+        let added = 0;
+        pings.forEach(p => {
+          if (!p || !p.date || p.latitude === undefined || p.longitude === undefined) return;
+          if (!Array.isArray(schoolDB.teacherLocations[p.date])) {
+            schoolDB.teacherLocations[p.date] = [];
+          }
+          const arr = schoolDB.teacherLocations[p.date];
+          if (!arr.some(x => x.id === p.id)) {
+            arr.push(p);
+            if (arr.length > 3000) arr.shift();
+            added++;
+          }
+        });
+        // Faqat oxirgi 14 kunlik GPS tarixini saqlash
+        const dateKeys = Object.keys(schoolDB.teacherLocations).sort();
+        while (dateKeys.length > 14) {
+          delete schoolDB.teacherLocations[dateKeys.shift()];
+        }
+        if (added > 0) saveSchoolDB(schoolDB);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ success: true, added }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ success: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   // 4. Maktabni o'chirish
   if (pathname === '/api/schools/delete' && req.method === 'POST') {
     let body = '';

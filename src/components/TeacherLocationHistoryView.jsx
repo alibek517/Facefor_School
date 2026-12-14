@@ -51,8 +51,18 @@ export const TeacherLocationHistoryView = () => {
     saveModuleToSupabase,
     schools = [],
     selectedSchoolId,
-    updateSchool
+    updateSchool,
+    bridgeUrl,
+    globalStreamUrl,
+    isLocalConnected
   } = useSchool();
+
+  const activeBridgeBase = useMemo(() => {
+    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    if (!isHttps && isLocalConnected && bridgeUrl) return bridgeUrl.replace(/\/+$/, '');
+    const pick = [globalStreamUrl, bridgeUrl].find(u => u && u.startsWith(isHttps ? 'https://' : 'http'));
+    return (pick || (isHttps ? '' : 'http://localhost:5001')).replace(/\/+$/, '');
+  }, [bridgeUrl, globalStreamUrl, isLocalConnected]);
 
   // Joriy tanlangan maktab va uning haqiqiy koordinatalari
   const currentSchool = useMemo(() => {
@@ -140,11 +150,50 @@ export const TeacherLocationHistoryView = () => {
     return buildCompleteHistory(teachers, schoolCoords, todayStr);
   });
 
-  // Sana, o'qituvchilar yoki maktab joylashuvi o'zgarganda tarixni yangilash
+  // Sana, o'qituvchilar yoki maktab joylashuvi o'zgarganda tarixni yangilash + serverdan real GPS nuqtalarini olish
   useEffect(() => {
-    const updated = buildCompleteHistory(teachers, schoolCoords, selectedDate);
-    setLocationHistory(updated);
-  }, [selectedDate, teachers, schoolCoords]);
+    const localUpdated = buildCompleteHistory(teachers, schoolCoords, selectedDate);
+    setLocationHistory(localUpdated);
+
+    if (!activeBridgeBase) return;
+    let isMounted = true;
+    const fetchServerLocations = async () => {
+      try {
+        const res = await fetch(`${activeBridgeBase}/api/teacher-locations?date=${encodeURIComponent(selectedDate)}`, {
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!res.ok || !isMounted) return;
+        const json = await res.json();
+        const serverPings = Array.isArray(json?.data) ? json.data.filter(p => !isSimulatedPoint(p)) : [];
+        if (serverPings.length === 0) return;
+
+        setLocationHistory(prev => {
+          const seen = new Set((prev || []).map(x => x.id));
+          const merged = [...(prev || [])];
+          serverPings.forEach(p => {
+            if (!seen.has(p.id)) {
+              seen.add(p.id);
+              const distInfo = isInsideSchoolZone(p.latitude, p.longitude, schoolCoords);
+              merged.push({
+                ...p,
+                distanceMeters: distInfo.distanceMeters,
+                isInsideSchool: distInfo.isInside,
+                status: distInfo.isInside ? 'inside' : 'outside'
+              });
+            }
+          });
+          return merged;
+        });
+      } catch (e) {}
+    };
+
+    fetchServerLocations();
+    const timer = setInterval(fetchServerLocations, 15000);
+    return () => {
+      isMounted = false;
+      clearInterval(timer);
+    };
+  }, [selectedDate, teachers, schoolCoords, activeBridgeBase]);
 
   // Leaflet Xarita container va map instansiyasi
   const mapContainerRef = useRef(null);
@@ -178,37 +227,36 @@ export const TeacherLocationHistoryView = () => {
     });
   }, [locationHistory, selectedDate, selectedTeacherId, statusFilter, searchQuery]);
 
-  // Slayderdagi joriy vaqtgacha (currentTimeMinutes) bo'lgan nuqtalar
+  // Slayderdagi joriy vaqtgacha (currentTimeMinutes, shu daqiqaning 59-soniyasigacha) bo'lgan nuqtalar
   const activeTimelinePoints = useMemo(() => {
-    const targetTimeStr = formatMinutesToTime(currentTimeMinutes) + ':00';
-    return filteredHistory.filter(p => p.time <= targetTimeStr);
+    const targetTimeStr = formatMinutesToTime(currentTimeMinutes) + ':59';
+    return filteredHistory.filter(p => !p.time || p.time <= targetTimeStr);
   }, [filteredHistory, currentTimeMinutes]);
 
   // Har bir o'qituvchining ayni slayder vaqtidagi eng so'nggi holati
   const teacherLatestPositionsAtTime = useMemo(() => {
-    const targetTimeStr = formatMinutesToTime(currentTimeMinutes) + ':00';
+    const targetTimeStr = formatMinutesToTime(currentTimeMinutes) + ':59';
     const map = new Map();
 
     // 1. Tanlangan vaqtgacha bo'lgan nuqtalardan har bir o'qituvchining eng so'nggisini olish
-    const pointsUpToNow = filteredHistory.filter(p => p.time <= targetTimeStr);
+    const pointsUpToNow = filteredHistory.filter(p => !p.time || p.time <= targetTimeStr);
     pointsUpToNow.forEach(p => {
-      const prev = map.get(p.teacherId);
-      if (!prev || p.time > prev.time) {
-        map.set(p.teacherId, p);
+      const key = p.teacherId || p.teacherName || p.id;
+      const prev = map.get(key);
+      if (!prev || (p.time || '') >= (prev.time || '')) {
+        map.set(key, p);
       }
     });
 
-    // 2. Agar ayrim o'qituvchilar targetTimeStr dan oldin hali qayd etilmagan bo'lsa (masalan slayder 10:00 da turibdi),
-    // ularning shu kundagi birinchi mavjud nuqtasini olamiz, shunda barcha 18 ta o'qituvchi doim xaritada chiqadi!
-    (teachers || []).forEach(t => {
-      if (selectedTeacherId !== 'all' && t.id !== selectedTeacherId) return;
-      if (!map.has(t.id)) {
-        const teacherPointsOnDate = filteredHistory.filter(p => p.teacherId === t.id);
-        if (teacherPointsOnDate.length > 0) {
-          map.set(t.id, teacherPointsOnDate[0]);
+    // 2. Agar bugungi kunda yangi real ping slayder vaqtidan 1-2 daqiqa keyin kelgan bo'lsa ham ko'rsatamiz
+    if (selectedDate === todayStr) {
+      filteredHistory.forEach(p => {
+        const key = p.teacherId || p.teacherName || p.id;
+        if (!map.has(key)) {
+          map.set(key, p);
         }
-      }
-    });
+      });
+    }
 
     let list = Array.from(map.values());
     if (statusFilter === 'inside') {
@@ -217,7 +265,7 @@ export const TeacherLocationHistoryView = () => {
       list = list.filter(p => !p.isInsideSchool);
     }
     return list;
-  }, [filteredHistory, currentTimeMinutes, teachers, selectedTeacherId, statusFilter]);
+  }, [filteredHistory, currentTimeMinutes, selectedDate, todayStr, statusFilter]);
 
   // Leaflet Xaritasini yaratish
   useEffect(() => {
@@ -525,7 +573,9 @@ export const TeacherLocationHistoryView = () => {
           setOfflineQueueCount(getLocalOfflineQueue().length);
           showToast('Oflayn rejim', 'Internet yo\'qligi sababli lokatsiya LocalStorage ga saqlandi.', 'warning');
         } else {
-          // Internet bor -> Supabase ga saqlash
+          // Internet bor -> lokal/global serverga va Supabase ga saqlash
+          const nowMin = Math.min(END_MINUTES, Math.max(START_MINUTES, now.getHours() * 60 + now.getMinutes()));
+          setCurrentTimeMinutes(nowMin);
           setLocationHistory(prev => {
             const next = [...prev, newPing];
             try {
@@ -533,6 +583,13 @@ export const TeacherLocationHistoryView = () => {
             } catch (e) {}
             return next;
           });
+          if (activeBridgeBase) {
+            fetch(`${activeBridgeBase}/api/teacher-locations`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ping: newPing })
+            }).catch(() => {});
+          }
           if (saveModuleToSupabase) {
             saveModuleToSupabase('teacher_locations_live', { [newPing.teacherId]: newPing });
           }

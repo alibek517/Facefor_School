@@ -28,8 +28,16 @@ export const TeacherGPSWatcherBar = () => {
     showToast, 
     saveModuleToSupabase, 
     schools = [], 
-    selectedSchoolId 
+    selectedSchoolId,
+    bridgeUrl,
+    globalStreamUrl,
+    isLocalConnected
   } = useSchool();
+
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const activeBridgeBase = (!isHttpsPage && isLocalConnected && bridgeUrl)
+    ? bridgeUrl.replace(/\/+$/, '')
+    : (([globalStreamUrl, bridgeUrl].find(u => u && u.startsWith(isHttpsPage ? 'https://' : 'http')) || (isHttpsPage ? '' : 'http://localhost:5001')).replace(/\/+$/, ''));
 
   const currentSchool = (schools || []).find(s => s.id === selectedSchoolId) || (schools || [])[0];
   const schoolCoords = {
@@ -107,6 +115,14 @@ export const TeacherGPSWatcherBar = () => {
               const prevHist = prevHistRaw ? JSON.parse(prevHistRaw) : [];
               localStorage.setItem(`teacher_loc_history_${dateToday}`, JSON.stringify([...prevHist, ...allToSend]));
             } catch (e) {}
+
+            if (activeBridgeBase) {
+              await fetch(`${activeBridgeBase}/api/teacher-locations`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pings: allToSend })
+              }).catch(() => {});
+            }
 
             if (saveModuleToSupabase) {
               await saveModuleToSupabase('teacher_locations_live', { [ping.teacherId]: ping });
