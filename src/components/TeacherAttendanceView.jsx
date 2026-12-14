@@ -49,9 +49,10 @@ export const TeacherAttendanceView = () => {
     showToast
   } = useSchool();
 
-  const effectiveBaseUrl = isLocalConnected 
-    ? (bridgeUrl || 'http://localhost:5001') 
-    : (globalStreamUrl || bridgeUrl || 'http://localhost:5001');
+  const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const effectiveBaseUrl = (!isHttpsPage && isLocalConnected)
+    ? (bridgeUrl || 'http://localhost:5001')
+    : ([globalStreamUrl, bridgeUrl].find(u => u && u.startsWith(isHttpsPage ? 'https://' : 'http')) || (isHttpsPage ? '' : 'http://localhost:5001'));
 
   // Bugungi sana (YYYY-MM-DD)
   const getTodayStr = () => {
@@ -182,11 +183,14 @@ export const TeacherAttendanceView = () => {
       const tName = (teacher.fullName || teacher.name || '').toLowerCase().trim();
 
       // Shu o'qituvchiga tegishli haqiqiy Face-ID turniket o'tishlari (shu sanadagi)
+      const normName = (v) => String(v || '').toLowerCase().replace(/[‘’`´ʻʼ']/g, "'").replace(/\s+/g, ' ').trim();
+      const cleanTName = normName(tName);
       const scans = (selectedDateScans || []).filter(s => {
         const sEmp = String(s.employeeNo || s.employee_no || '').replace(/^[st]-/, '').replace(/^0+/, '');
-        const sName = (s.name || '').toLowerCase().trim();
-        return (sEmp && normId && (sEmp === normId || sEmp.endsWith(normId) || normId.endsWith(sEmp))) || 
-               (sName && tName && (sName === tName || sName.includes(tName) || tName.includes(sName)));
+        const sName = normName(s.name);
+        // Qat'iy tenglik (endsWith ishlatilmaydi — aks holda 00000005 o'quvchi 00001005 o'qituvchiga mos tushib qoladi!)
+        return (sEmp && normId && sEmp === normId) ||
+               (sName && cleanTName && sName === cleanTName);
       });
 
       const inScans = scans.filter(s => s.direction === 'in');
@@ -195,10 +199,10 @@ export const TeacherAttendanceView = () => {
       const latestScan = scans.length > 0 ? scans[0] : null;
       const latestOutScan = outScans.length > 0 ? outScans[0] : null;
 
-      // teacherAttendance ro'yxatidan ma'lumot (agar mavjud bo'lsa)
+      // teacherAttendance ro'yxatidan ma'lumot (faqat tanlangan sana bo'yicha)
       const tRecord = (teacherAttendance || []).find(t => 
         (t.teacherId === teacher.id || (normId && String(t.faceId || t.employeeNo || '').replace(/^0+/, '') === normId)) &&
-        (t.date === selectedDate || !t.date)
+        t.date === selectedDate
       );
 
       const hasScanData = scans.length > 0;
