@@ -46,6 +46,7 @@ export const SchoolMapPickerModal = ({
   const [isLocating, setIsLocating] = useState(false);
   const [isDrawingMode, setIsDrawingMode] = useState(false);
   const [isPolygonMode, setIsPolygonMode] = useState(false);
+  const [mapReady, setMapReady] = useState(false);
   const [drawMessage, setDrawMessage] = useState('');
 
   const mapContainerRef = useRef(null);
@@ -55,10 +56,13 @@ export const SchoolMapPickerModal = ({
   const handleMarkerRef = useRef(null);
   const polygonLayerRef = useRef(null);
   const drawGuideLineRef = useRef(null);
+  const justDraggedVertexRef = useRef(false);
+  const prevOpenRef = useRef(false);
 
-  // Modal ochilganda qiymatlarni qayta yuklash
+  // Faqat modal YANGI ochilganda (false -> true) qiymatlarni yuklash!
+  // (Fonda maktab ma'lumotlari yangilanganda chizilayotgan kontur o'chib ketmasligi uchun!)
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !prevOpenRef.current) {
       const initLat = Number(school?.lat) || SCHOOL_DEFAULT_COORDS.lat || 41.5515;
       const initLng = Number(school?.lng) || SCHOOL_DEFAULT_COORDS.lng || 60.6315;
       const initRadius = Number(school?.radiusMeters || school?.radius) || SCHOOL_DEFAULT_COORDS.radiusMeters || 180;
@@ -71,7 +75,8 @@ export const SchoolMapPickerModal = ({
       setIsPolygonMode(false);
       setDrawMessage('');
     }
-  }, [isOpen, school]);
+    prevOpenRef.current = isOpen;
+  }, [isOpen, school?.id]);
 
   // Leaflet xaritasini initsializatsiya qilish
   useEffect(() => {
@@ -206,6 +211,7 @@ export const SchoolMapPickerModal = ({
 
       // Xarita ustiga bosilganda (click)
       map.on('click', (e) => {
+        if (justDraggedVertexRef.current) return;
         const clickPos = e.latlng;
         const currentCenter = marker.getLatLng();
 
@@ -241,6 +247,7 @@ export const SchoolMapPickerModal = ({
       });
 
       mapInstanceRef.current = map;
+      setMapReady(true);
 
       setTimeout(() => {
         map.invalidateSize();
@@ -249,10 +256,12 @@ export const SchoolMapPickerModal = ({
 
     return () => {
       clearTimeout(timer);
+      setMapReady(false);
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
+      polygonLayerRef.current = null;
     };
   }, [isOpen]);
 
@@ -318,9 +327,13 @@ export const SchoolMapPickerModal = ({
         iconAnchor: [11, 11]
       });
       const vm = L.marker(pt, { icon: vIcon, draggable: true, zIndexOffset: 1200 }).addTo(layer);
+      vm.on('dragstart', () => {
+        justDraggedVertexRef.current = true;
+      });
       vm.on('dragend', (ev) => {
         const p = ev.target.getLatLng();
         setPolygonPoints(prev => prev.map((item, i) => i === idx ? [+p.lat.toFixed(6), +p.lng.toFixed(6)] : item));
+        setTimeout(() => { justDraggedVertexRef.current = false; }, 250);
       });
     });
 
@@ -332,7 +345,7 @@ export const SchoolMapPickerModal = ({
         if (markerRef.current) markerRef.current.setLatLng([c.lat, c.lng]);
       }
     }
-  }, [polygonPoints, isOpen]);
+  }, [polygonPoints, mapReady]);
 
   // Koordinatalar qo'lda o'zgarganda marker, doira va tutqichni yangilash
   const handleCoordManualChange = (newLat, newLng) => {

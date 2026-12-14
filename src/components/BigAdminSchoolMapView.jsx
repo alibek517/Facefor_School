@@ -65,6 +65,7 @@ export const BigAdminSchoolMapView = ({
   const handleMarkerRef = useRef(null);
   const polygonLayerRef = useRef(null);
   const otherSchoolsLayerRef = useRef(null);
+  const justDraggedVertexRef = useRef(false);
 
   // Tanlangan maktab o'zgarganda koordinatalarni yangilash
   useEffect(() => {
@@ -216,6 +217,7 @@ export const BigAdminSchoolMapView = ({
 
       // Xaritada bosilganda
       map.on('click', (e) => {
+        if (justDraggedVertexRef.current) return;
         const clickPos = e.latlng;
         const cPos = centerMarker.getLatLng();
 
@@ -379,9 +381,13 @@ export const BigAdminSchoolMapView = ({
         iconAnchor: [11, 11]
       });
       const vm = L.marker(pt, { icon: vIcon, draggable: true, zIndexOffset: 1200 }).addTo(layer);
+      vm.on('dragstart', () => {
+        justDraggedVertexRef.current = true;
+      });
       vm.on('dragend', (ev) => {
         const p = ev.target.getLatLng();
         setPolygonPoints(prev => prev.map((item, i) => i === idx ? [+p.lat.toFixed(6), +p.lng.toFixed(6)] : item));
+        setTimeout(() => { justDraggedVertexRef.current = false; }, 250);
       });
     });
 
