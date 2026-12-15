@@ -14,7 +14,8 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
-  X
+  X,
+  Wrench
 } from 'lucide-react';
 
 export const Sidebar = ({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) => {
@@ -145,6 +146,13 @@ export const Sidebar = ({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile
         icon: UserCheck,
         active: activeTab === 'teacher_attendance',
         onClick: () => handleNav('/teacher-attendance')
+      });
+      navItems.push({
+        id: 'technical_attendance',
+        label: 'Texnik Xodimlar Davomati',
+        icon: Wrench,
+        active: activeTab === 'technical_attendance',
+        onClick: () => handleNav('/technical-attendance')
       });
       navItems.push({
         id: 'reports',

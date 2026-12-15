@@ -696,6 +696,9 @@ export const SchoolProvider = ({ children }) => {
     if (p === '/teacher-attendance' || p === '/oqituvchilar-davomati' || p === '/teacherattendance') {
       return { path: '/teacher-attendance', role: 'director', tab: 'teacher_attendance' };
     }
+    if (p === '/technical-attendance' || p === '/texnik-davomat' || p === '/texnik-xodimlar-davomati' || p === '/technicalattendance') {
+      return { path: '/technical-attendance', role: 'director', tab: 'technical_attendance' };
+    }
     if (p === '/reports' || p === '/hisobot' || p === '/hisobotlar' || p === '/davomat-hisoboti') {
       return { path: '/reports', role: 'director', tab: 'reports' };
     }

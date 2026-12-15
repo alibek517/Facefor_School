@@ -11,6 +11,7 @@ import { StudentDirectory } from './components/StudentDirectory';
 import { SchoolSettings } from './components/SchoolSettings';
 import { SchoolMonitor } from './components/SchoolMonitor';
 import { TeacherAttendanceView } from './components/TeacherAttendanceView';
+import { TechnicalStaffAttendanceView } from './components/TechnicalStaffAttendanceView';
 import { StudentAttendanceHistoryView } from './components/StudentAttendanceHistoryView';
 import { AttendanceReportView } from './components/AttendanceReportView';
 import { BigAdminDashboard } from './components/BigAdminDashboard';
@@ -67,7 +68,7 @@ const MainLayout = () => {
   // Direktor bo'lmagan foydalanuvchilar (masalan, sinf rahbari) uchun faqat o'z kabinetini ochish
   React.useEffect(() => {
     if (!currentUser) return;
-    const allowedForInspector = currentUser?.role === 'inspector' && (activeTab === 'reports' || activeTab === 'teacher_attendance');
+    const allowedForInspector = currentUser?.role === 'inspector' && (activeTab === 'reports' || activeTab === 'teacher_attendance' || activeTab === 'technical_attendance');
     if (!isBigAdmin && !isDirectorUser && !allowedForInspector && activeTab !== 'main') {
       navigateTo(currentPath || '/director');
     }
@@ -102,12 +103,14 @@ const MainLayout = () => {
               {activeTab === 'student_attendance' && canSeeStudents && <StudentAttendanceHistoryView />}
               {activeTab === 'settings' && canSeeSettings && <SchoolSettings />}
               {activeTab === 'teacher_attendance' && canSeeTeacherAttendance && <TeacherAttendanceView />}
+              {activeTab === 'technical_attendance' && canSeeTeacherAttendance && <TechnicalStaffAttendanceView />}
               {activeTab === 'reports' && canSeeReports && <AttendanceReportView />}
               {(activeTab === 'main' || 
                 (!canSeeStudents && activeTab === 'directory') || 
                 (!canSeeStudents && activeTab === 'student_attendance') || 
                 (!canSeeSettings && activeTab === 'settings') || 
                 (!canSeeTeacherAttendance && activeTab === 'teacher_attendance') ||
+                (!canSeeTeacherAttendance && activeTab === 'technical_attendance') ||
                 (!canSeeReports && activeTab === 'reports')) && (
                 <>
                   {(currentUser?.role === 'director' || currentUser?.isDirector || currentUser?.category === 'leadership' || currentUser?.category === 'administrator') && <DirectorDashboard />}
