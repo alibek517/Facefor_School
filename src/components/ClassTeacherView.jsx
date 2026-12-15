@@ -248,10 +248,18 @@ export const ClassTeacherView = () => {
         return false;
       });
 
-      const inScans = scans.filter(s => s.direction === 'in');
-      const outScans = scans.filter(s => s.direction === 'out');
-      const firstInScan = inScans[inScans.length - 1] || inScans[0] || scans[scans.length - 1] || scans[0];
-      const hasAnyScan = scans.length > 0;
+      // Skanlarni qat'iy vaqt bo'yicha (eng birinchi -> eng oxirgi) tartiblaymiz,
+      // shunda ertalab vaqtida kirgan o'quvchi keyinroq yana turniketdan o'tsa "kechikkan" bo'lib qolmaydi!
+      const sortedScans = [...scans].sort((a, b) => {
+        const ta = String(a.timestamp || a.timeFormatted || '');
+        const tb = String(b.timestamp || b.timeFormatted || '');
+        return ta.localeCompare(tb);
+      });
+      const inScans = sortedScans.filter(s => s.direction === 'in');
+      const outScans = sortedScans.filter(s => s.direction === 'out');
+      const firstInScan = inScans[0] || sortedScans[0];
+      const latestOutScan = outScans[outScans.length - 1];
+      const hasAnyScan = sortedScans.length > 0;
 
       // Rasmiy o'qituvchi yozuvi (agar bugungi sana uchun mavjud bo'lsa)
       const rec = myAttendance?.records?.find(r => {
@@ -268,8 +276,8 @@ export const ClassTeacherView = () => {
         inTime = rec.inTime;
       }
 
-      if (outScans.length > 0) {
-        outTime = outScans[0].timeFormatted || (outScans[0].timestamp ? String(outScans[0].timestamp).slice(11, 16) : null);
+      if (latestOutScan) {
+        outTime = latestOutScan.timeFormatted || (latestOutScan.timestamp ? String(latestOutScan.timestamp).slice(11, 16) : null);
       } else if (rec?.outTime) {
         outTime = rec.outTime;
       }

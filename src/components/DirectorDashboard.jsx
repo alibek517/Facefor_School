@@ -817,10 +817,11 @@ export const DirectorDashboard = () => {
           return (sEmp && sEmp === normId) || (sName && stName && (sName === stName || sName.includes(stName) || stName.includes(sName)));
         });
 
-        const inScans = scans.filter(s => s.direction === 'in');
-        const outScans = scans.filter(s => s.direction === 'out');
-        const firstInScan = inScans[inScans.length - 1] || inScans[0];
-        const lastScan = scans[0];
+        const sortedScans = [...scans].sort((a, b) => String(a.timestamp || a.timeFormatted || '').localeCompare(String(b.timestamp || b.timeFormatted || '')));
+        const inScans = sortedScans.filter(s => s.direction === 'in');
+        const outScans = sortedScans.filter(s => s.direction === 'out');
+        const firstInScan = inScans[0] || sortedScans[0];
+        const lastScan = sortedScans[sortedScans.length - 1];
 
         // O'qituvchi / navbatchi kiritgan davomat yozuvi (shu sanadagi)
         const attRecord = selectedDateRecords.find(r => r.studentId === student.id || r.studentId === student.studentId);

@@ -193,11 +193,12 @@ export const TeacherAttendanceView = () => {
                (sName && cleanTName && sName === cleanTName);
       });
 
-      const inScans = scans.filter(s => s.direction === 'in');
-      const outScans = scans.filter(s => s.direction === 'out');
-      const firstInScan = inScans.length > 0 ? inScans[inScans.length - 1] : null;
-      const latestScan = scans.length > 0 ? scans[0] : null;
-      const latestOutScan = outScans.length > 0 ? outScans[0] : null;
+      const sortedScans = [...scans].sort((a, b) => String(a.timestamp || a.timeFormatted || '').localeCompare(String(b.timestamp || b.timeFormatted || '')));
+      const inScans = sortedScans.filter(s => s.direction === 'in');
+      const outScans = sortedScans.filter(s => s.direction === 'out');
+      const firstInScan = inScans[0] || sortedScans[0] || null;
+      const latestScan = sortedScans.length > 0 ? sortedScans[sortedScans.length - 1] : null;
+      const latestOutScan = outScans.length > 0 ? outScans[outScans.length - 1] : null;
 
       // teacherAttendance ro'yxatidan ma'lumot (faqat tanlangan sana bo'yicha)
       const tRecord = (teacherAttendance || []).find(t => 
