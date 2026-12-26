@@ -280,17 +280,18 @@ export const SchoolProvider = ({ children }) => {
     });
   };
 
-  // Asosiy ma'lumotlar - 100% DINAMIK: LocalStorage'da saqlanmaydi, doimo Supabase bulutidan olinadi
-  const [classes, setClasses] = useState(INITIAL_CLASSES);
-  const [teachers, setTeachersRaw] = useState(() => filterRealTeachers(INITIAL_TEACHERS));
+  // Asosiy ma'lumotlar - faqat 24-maktab (sch-1) uchun boshlang'ich namuna yuklanadi, boshqa maktablar 100% izolyatsiyalangan
+  const initialIsFirstSchool = (typeof window === 'undefined' ? 'sch-1' : (localStorage.getItem('school_selected_id') || 'sch-1')) === 'sch-1';
+  const [classes, setClasses] = useState(() => initialIsFirstSchool ? INITIAL_CLASSES : []);
+  const [teachers, setTeachersRaw] = useState(() => initialIsFirstSchool ? filterRealTeachers(INITIAL_TEACHERS) : []);
   const setTeachers = (val) => setTeachersRaw(prev => filterRealTeachers(typeof val === 'function' ? val(prev) : val));
-  const [students, setStudentsRaw] = useState(() => filterRealStudents(INITIAL_STUDENTS));
+  const [students, setStudentsRaw] = useState(() => initialIsFirstSchool ? filterRealStudents(INITIAL_STUDENTS) : []);
   const setStudents = (val) => setStudentsRaw(prev => filterRealStudents(typeof val === 'function' ? val(prev) : val));
-  const [schedules, setSchedules] = useState(INITIAL_SCHEDULE);
-  const [attendanceList, setAttendanceList] = useState(INITIAL_ATTENDANCE);
-  const [teacherAttendance, setTeacherAttendance] = useState(INITIAL_TEACHER_ATTENDANCE);
-  const [hourlyAttendance, setHourlyAttendance] = useState(INITIAL_HOURLY_ATTENDANCE);
-  const [leadership, setLeadership] = useState(SCHOOL_LEADERSHIP);
+  const [schedules, setSchedules] = useState(() => initialIsFirstSchool ? INITIAL_SCHEDULE : []);
+  const [attendanceList, setAttendanceList] = useState(() => initialIsFirstSchool ? INITIAL_ATTENDANCE : []);
+  const [teacherAttendance, setTeacherAttendance] = useState(() => initialIsFirstSchool ? INITIAL_TEACHER_ATTENDANCE : []);
+  const [hourlyAttendance, setHourlyAttendance] = useState(() => initialIsFirstSchool ? INITIAL_HOURLY_ATTENDANCE : {});
+  const [leadership, setLeadership] = useState(() => initialIsFirstSchool ? SCHOOL_LEADERSHIP : []);
   const [technicalStaff, setTechnicalStaff] = useState([]);
   const [notifications, setNotificationsRaw] = useState(() => filterValidNotifications(INITIAL_NOTIFICATIONS));
   const setNotifications = (val) => setNotificationsRaw(prev => filterValidNotifications(typeof val === 'function' ? val(prev) : val));
@@ -318,6 +319,11 @@ export const SchoolProvider = ({ children }) => {
   ];
 
   const normalizeCameras = (list) => {
+    const activeSchId = (typeof window !== 'undefined' && localStorage.getItem('school_selected_id')) || 'sch-1';
+    if (activeSchId !== 'sch-1') {
+      if (!Array.isArray(list)) return [];
+      return list.filter(c => c && (!c.schoolId || c.schoolId === activeSchId));
+    }
     if (!Array.isArray(list) || list.length === 0) return DEFAULT_CAMERAS;
 
     const canonicalMap = {
@@ -355,7 +361,6 @@ export const SchoolProvider = ({ children }) => {
       };
     });
 
-    const activeSchId = (typeof window !== 'undefined' && localStorage.getItem('school_selected_id')) || 'sch-1';
     const extras = list.filter(c => {
       if (!c || canonicalMap[c.ip] || canonicalMap[c.id]) return false;
       // Boshqa maktablarning turniketlari (masalan 192.168.2.10 / 192.168.2.11) joriy maktabda ko'rinmasin
@@ -566,21 +571,23 @@ export const SchoolProvider = ({ children }) => {
     if (!targetUrl || !targetUrl.startsWith('http')) return;
     const cleanUrl = targetUrl.replace(/\/+$/, '');
     if (deadTunnelsSet.has(cleanUrl)) return;
+    const activeSchId = selectedSchoolIdRef.current || (typeof window !== 'undefined' && localStorage.getItem('school_selected_id')) || 'sch-1';
     try {
-      const sRes = await fetch(`${cleanUrl}/api/school/data`, { signal: AbortSignal.timeout(15000) }).catch(() => null);
+      const sRes = await fetch(`${cleanUrl}/api/school/data?schoolId=${encodeURIComponent(activeSchId)}`, { signal: AbortSignal.timeout(15000) }).catch(() => null);
       if (sRes && sRes.ok) {
         markTunnelSuccess(cleanUrl);
         const sJson = await sRes.json().catch(() => null);
         if (sJson && sJson.data) {
-          if (sJson.data.students && sJson.data.students.length > 0) setStudents(sJson.data.students);
-          if (sJson.data.classes && sJson.data.classes.length > 0) setClasses(sJson.data.classes);
-          if (sJson.data.teachers && sJson.data.teachers.length > 0) setTeachers(sJson.data.teachers);
-          if (sJson.data.leadership && sJson.data.leadership.length > 0) setLeadership(sJson.data.leadership);
+          if (Array.isArray(sJson.data.students)) setStudents(sJson.data.students);
+          if (Array.isArray(sJson.data.classes)) setClasses(sJson.data.classes);
+          if (Array.isArray(sJson.data.teachers)) setTeachers(sJson.data.teachers);
+          if (Array.isArray(sJson.data.leadership)) setLeadership(sJson.data.leadership);
           if (Array.isArray(sJson.data.technicalStaff)) setTechnicalStaff(sJson.data.technicalStaff);
-          if (sJson.data.schedules && sJson.data.schedules.length > 0) setSchedules(sJson.data.schedules);
-          if (sJson.data.attendanceList) setAttendanceList(sJson.data.attendanceList);
-          if (sJson.data.teacherAttendance) setTeacherAttendance(sJson.data.teacherAttendance);
+          if (Array.isArray(sJson.data.schedules)) setSchedules(sJson.data.schedules);
+          if (Array.isArray(sJson.data.attendanceList)) setAttendanceList(sJson.data.attendanceList);
+          if (Array.isArray(sJson.data.teacherAttendance)) setTeacherAttendance(sJson.data.teacherAttendance);
           if (sJson.data.hourlyAttendance) setHourlyAttendance(sJson.data.hourlyAttendance);
+          if (Array.isArray(sJson.data.cameras)) setCameras(sJson.data.cameras);
           if (sJson.data.turnstiles_sync_matrix) setTurnstilesSyncMatrix(sJson.data.turnstiles_sync_matrix);
         }
       } else {
@@ -594,7 +601,11 @@ export const SchoolProvider = ({ children }) => {
         markTunnelSuccess(cleanUrl);
         const evJson = await evRes.json().catch(() => null);
         if (evJson && Array.isArray(evJson.data) && evJson.data.length > 0) {
-          setRecentFaceScans(evJson.data);
+          if (activeSchId === 'sch-1') {
+            setRecentFaceScans(evJson.data);
+          } else {
+            setRecentFaceScans(evJson.data.filter(ev => !ev.schoolId || ev.schoolId === activeSchId));
+          }
         }
       }
 
@@ -602,7 +613,8 @@ export const SchoolProvider = ({ children }) => {
       if (camRes && camRes.ok) {
         const camJson = await camRes.json().catch(() => null);
         if (camJson && Array.isArray(camJson.cameras) && camJson.cameras.length > 0) {
-          setCameras(camJson.cameras);
+          const filtered = camJson.cameras.filter(c => activeSchId === 'sch-1' ? (!c.schoolId || c.schoolId === 'sch-1') : c.schoolId === activeSchId);
+          setCameras(filtered);
         }
       }
       setIsSchoolLocalOnline(true);
@@ -1390,7 +1402,8 @@ export const SchoolProvider = ({ children }) => {
 
         // B. Mahalliy ko'prik serveridan ham tekshirish (agar Supabase bo'sh bo'lsa)
         if (!cloudData || !cloudData.students || cloudData.students.length === 0) {
-          const res = await fetch(`${BRIDGE_API}/api/school/data`).catch(() => null);
+          const activeSchId = selectedSchoolIdRef.current || (typeof window !== 'undefined' && localStorage.getItem('school_selected_id')) || 'sch-1';
+          const res = await fetch(`${BRIDGE_API}/api/school/data?schoolId=${encodeURIComponent(activeSchId)}`).catch(() => null);
           if (res && res.ok) {
             const json = await res.json();
             if (json.data) {
