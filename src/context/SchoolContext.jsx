@@ -322,7 +322,7 @@ export const SchoolProvider = ({ children }) => {
     const activeSchId = (typeof window !== 'undefined' && localStorage.getItem('school_selected_id')) || 'sch-1';
     if (activeSchId !== 'sch-1') {
       if (!Array.isArray(list)) return [];
-      return list.filter(c => c && (!c.schoolId || c.schoolId === activeSchId));
+      return list.filter(c => c && c.schoolId === activeSchId);
     }
     if (!Array.isArray(list) || list.length === 0) return DEFAULT_CAMERAS;
 
