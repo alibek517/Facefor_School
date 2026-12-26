@@ -2497,6 +2497,8 @@ const server = http.createServer(async (req, res) => {
         if (payload.address !== undefined) school.address = payload.address.trim();
         if (payload.phone !== undefined) school.phone = payload.phone.trim();
         if (payload.director !== undefined) school.director = payload.director.trim();
+        if (payload.directorLogin !== undefined) school.directorLogin = payload.directorLogin.trim();
+        if (payload.directorPassword !== undefined) school.directorPassword = String(payload.directorPassword).trim();
         if (payload.status) school.status = payload.status;
         if (payload.lat !== undefined && !isNaN(Number(payload.lat))) school.lat = Number(payload.lat);
         if (payload.lng !== undefined && !isNaN(Number(payload.lng))) school.lng = Number(payload.lng);
@@ -3343,8 +3345,8 @@ const server = http.createServer(async (req, res) => {
           students: school.students || [],
           classes: school.classes || [],
           teachers: school.teachers || [],
-          leadership: school.leadership || schoolDB.leadership || [],
-          technicalStaff: school.technicalStaff || schoolDB.technicalStaff || [],
+          leadership: Array.isArray(school.leadership) ? school.leadership : (school.id === 'sch-1' ? (schoolDB.leadership || []) : []),
+          technicalStaff: Array.isArray(school.technicalStaff) ? school.technicalStaff : (school.id === 'sch-1' ? (schoolDB.technicalStaff || []) : []),
           schedules: school.schedules || [],
           attendanceList: school.attendanceList || [],
           teacherAttendance: school.teacherAttendance || [],

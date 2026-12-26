@@ -467,6 +467,8 @@ export const SchoolProvider = ({ children }) => {
       setTeacherAttendance(Array.isArray(found.teacherAttendance) && found.teacherAttendance.length > 0 ? found.teacherAttendance : (isFirstSchool ? INITIAL_TEACHER_ATTENDANCE : []));
       setHourlyAttendance(found.hourlyAttendance || {});
       setCameras(Array.isArray(found.turnstiles) ? found.turnstiles : (isFirstSchool ? DEFAULT_CAMERAS : []));
+      setLeadership(Array.isArray(found.leadership) ? found.leadership : []);
+      setTechnicalStaff(Array.isArray(found.technicalStaff) ? found.technicalStaff : []);
 
       // 3. Agar server mavjud bo'lsa, o'sha maktabning yangi ma'lumotlarini alohida yuklab olish
       try {
@@ -480,7 +482,7 @@ export const SchoolProvider = ({ children }) => {
               if (Array.isArray(d.students)) setStudents(d.students);
               if (Array.isArray(d.classes)) setClasses(d.classes);
               if (Array.isArray(d.teachers)) setTeachers(d.teachers);
-              if (Array.isArray(d.leadership) && d.leadership.length > 0) setLeadership(d.leadership);
+              if (Array.isArray(d.leadership)) setLeadership(d.leadership);
               if (Array.isArray(d.technicalStaff)) setTechnicalStaff(d.technicalStaff);
               if (Array.isArray(d.schedules)) setSchedules(d.schedules);
               if (Array.isArray(d.attendanceList)) setAttendanceList(d.attendanceList);
